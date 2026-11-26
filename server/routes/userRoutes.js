@@ -378,7 +378,14 @@ router.post('/user/autologin', async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/user/pages', verifyToken, async (req, res) => {
-  const { ID } = req.user;
+  const userId = String(req.user?.ID ?? '').trim();
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  }
 
   try {
     const webAiotDb = await getConnection('WebAIOT');
@@ -390,15 +397,19 @@ router.get('/user/pages', verifyToken, async (req, res) => {
         [category],
         [serial]
       FROM [WebAIOT].[dbo].[cfg_CtrlUserDept] a 
-      INNER JOIN [WebAIOT].[dbo].[cfg_CtrlUserPermissions] b ON a.[INDEX] = b.[INDEX]
-      LEFT JOIN [WebAIOT].[dbo].[cfg_CtrlPageName] c ON b.[PAGE] = c.[PAGE]
-      WHERE [MEMBERS] LIKE '%' + @user + '%'
+      CROSS APPLY STRING_SPLIT(a.[MEMBERS], ',') AS m
+      INNER JOIN [WebAIOT].[dbo].[cfg_CtrlUserPermissions] b 
+        ON a.[INDEX] = b.[INDEX]
+      LEFT JOIN [WebAIOT].[dbo].[cfg_CtrlPageName] c 
+        ON b.[PAGE] = c.[PAGE]
+      WHERE LTRIM(RTRIM(m.[value])) = @user
       GROUP BY b.[PAGE], c.[pageName], [category], [serial]
+      ORDER BY [serial] ASC
     `;
 
     const result = await webAiotDb
       .request()
-      .input('user', sql.NVarChar, ID)
+      .input('user', sql.NVarChar, userId)
       .query(query);
 
     return res.status(200).json({
@@ -407,12 +418,12 @@ router.get('/user/pages', verifyToken, async (req, res) => {
     });
     
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
       message: 'Internal server error',
-    });
+    }); 
   }
 });
 
