@@ -3,6 +3,7 @@ const router = express.Router();
 const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { formatDate } = require('../utils/commonUtils');
 
 
 /**
@@ -45,7 +46,14 @@ const { verifyToken } = require('../middleware/authMiddleware');
  *         description: 伺服器錯誤
  */
 router.get('/fire/projects', verifyToken, async (req, res) => {
-  const { ID } = req.user;
+  const userId = String(req.user?.ID ?? '').trim();
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   try {
     const [aiotDb, webAiotDb] = await Promise.all([
@@ -54,58 +62,68 @@ router.get('/fire/projects', verifyToken, async (req, res) => {
     ]);
 
     const userProjectsQuery = `
-      SELECT [ID], [PROJID], [ENABLE] 
-      FROM [WebAIOT].[dbo].[cfg_CtrlUserPJID] 
+      SELECT [PROJID]
+      FROM [WebAIOT].[dbo].[cfg_CtrlUserPJID]
       WHERE [ID] = @ID AND [ENABLE] = 1;
     `;
 
-    const eventsQuery = `
-      SELECT A.[ENID], B.[value] AS ProjID, A.[Desc]
-      FROM [AIOT].[dbo].[cfgEventN] AS A
-      CROSS APPLY STRING_SPLIT(A.[ProjID], ',') AS B
-      WHERE A.[Event] = 'EN119' AND A.[actENID] = 1;
-    `;
+    const userProjectsResult = await webAiotDb
+      .request()
+      .input('ID', sql.VarChar(50), userId)
+      .query(userProjectsQuery);
 
-    const [userProjectsResult, eventsResult] = await Promise.all([
-      webAiotDb
-        .request()
-        .input('ID', sql.VarChar, ID)
-        .query(userProjectsQuery),
-
-      aiotDb
-        .request()
-        .query(eventsQuery),
-    ]);
-
-    const visibleProjSet = new Set(
-      userProjectsResult.recordset
-        .filter((row) => row.PROJID != null)
-        .map((row) => String(row.PROJID).trim())
+    const visibleProjList = Array.from(
+      new Set(
+        userProjectsResult.recordset
+          .map(({ PROJID }) => String(PROJID ?? '').trim())
+          .filter(Boolean)
+      )
     );
 
+    if (visibleProjList.length === 0) {
+      return res.status(200).json({
+        success: true,
+        data: [],
+      });
+    }
+
+    const aiotRequest = aiotDb.request();
+    const placeholders = visibleProjList.map((projId, index) => {
+      const paramName = `proj${index}`;
+      aiotRequest.input(paramName, sql.VarChar(50), projId);
+      return `@${paramName}`;
+    });
+
+    const eventsQuery = `
+      SELECT A.[ENID], A.[Desc]
+      FROM [AIOT].[dbo].[cfgEventN] AS A
+      CROSS APPLY STRING_SPLIT(A.[ProjID], ',') AS B
+      WHERE A.[Event] = 'EN119'
+        AND A.[actENID] = 1
+        AND TRIM(B.[value]) IN (${placeholders.join(', ')});
+    `;
+    
+    const eventsResult = await aiotRequest.query(eventsQuery);
     const eventMap = new Map();
 
-    for (const { ProjID, ENID, Desc } of eventsResult.recordset) {
-      if (!ProjID || eventMap.has(ENID)) {
+    for (const { ENID, Desc } of eventsResult.recordset) {
+      if (ENID == null || eventMap.has(ENID)) {
         continue;
       }
 
-      if (visibleProjSet.has(String(ProjID).trim())) {
-        eventMap.set(ENID, {
-          ENID,
-          PJName_TW: Desc,
-        });
-      }
+      const projectName = typeof Desc === 'string' ? Desc.trim() : '';
+      eventMap.set(ENID, {
+        ENID,
+        PJName_TW: projectName,
+      });
     }
-
-    const filteredProjects = Array.from(eventMap.values());
 
     return res.status(200).json({
       success: true,
-      data: filteredProjects,
+      data: Array.from(eventMap.values()),
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -204,13 +222,28 @@ router.get('/fire/projects', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
-  const { ID } = req.user;
-  const { ENID } = req.params;
+  const userId = String(req.user?.ID ?? '').trim();
+  const eventId = String(req.params?.ENID ?? '').trim();
   const { startDateTime, endDateTime, squadCount } = req.query;
 
-  if (![startDateTime, endDateTime, ENID].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  const formattedStart = formatDate(startDateTime, 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime, 'yyyy-MM-dd HH:mm', false);
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (!eventId || !formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
@@ -220,7 +253,19 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
   const hasSquadCount =
     squadCount !== undefined &&
     squadCount !== null &&
-    squadCount !== '';
+    String(squadCount).trim() !== '';
+
+  let parsedSquadCount = null;
+  if (hasSquadCount) {
+    const squadStr = String(squadCount).trim();
+    if (!/^\d+$/.test(squadStr)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+    parsedSquadCount = Number(squadStr);
+  }
 
   try {
     const [aiotDb, webAiotDb] = await Promise.all([
@@ -248,12 +293,12 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
     const [userProjects, eventProjects] = await Promise.all([
       webAiotDb
         .request()
-        .input('ID', sql.VarChar, ID)
+        .input('ID', sql.VarChar, userId)
         .query(userProjectsQuery),
 
       aiotDb
         .request()
-        .input('ENID', sql.VarChar, ENID)
+        .input('ENID', sql.VarChar, eventId)
         .query(eventProjectsQuery),
     ]);
 
@@ -264,7 +309,7 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
     );
 
     const hasPermission = eventProjects.recordset.some(
-      (row) => visibleProjSet.has(row.ProjID)
+      (row) => visibleProjSet.has(String(row.ProjID ?? '').trim())
     );
 
     if (!hasPermission) {
@@ -273,6 +318,10 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
         message: 'Forbidden',
       });
     }
+
+    const squadFilterClause = hasSquadCount
+      ? 'AND parsed.squadCount >= @SquadCount'
+      : '';
 
     const query = `
       SELECT
@@ -327,7 +376,6 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
       JOIN [AIOT].[dbo].[cfgEventN] AS C
         ON L.[ENID] = C.[ENID]
 
-      -- 取得座標第二個分隔符號的位置
       CROSS APPLY (
         SELECT
           CHARINDEX(
@@ -337,7 +385,6 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
           ) AS secondPipe
       ) AS P
 
-      -- 取得各欄位標記位置
       CROSS APPLY (
         SELECT
           CHARINDEX('【案件地點】', L.[conText]) AS districtPos,
@@ -347,7 +394,6 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
           CHARINDEX('【更新時間】', L.[conText]) AS updatePos
       ) AS pos
 
-      -- 解析火災紀錄文字
       CROSS APPLY (
         SELECT
           district =
@@ -442,20 +488,17 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
         AND CONVERT(DATETIME2(0), @endDateTime, 120)
 
         AND L.[ENID] = @ENID
-
-        ${hasSquadCount
-          ? 'AND parsed.squadCount >= @SquadCount'
-          : ''};
+        ${squadFilterClause};
     `;
 
     const request = aiotDb
       .request()
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
-      .input('ENID', sql.VarChar, ENID);
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
+      .input('ENID', sql.VarChar, eventId);
 
     if (hasSquadCount) {
-      request.input('SquadCount', sql.Int, squadCount);
+      request.input('SquadCount', sql.Int, parsedSquadCount);
     }
 
     const result = await request.query(query);
@@ -465,7 +508,7 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
