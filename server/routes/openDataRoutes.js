@@ -3,6 +3,7 @@ const router = express.Router();
 const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { formatDate } = require('../utils/commonUtils');
 
 
 /**
@@ -73,7 +74,7 @@ router.get('/taqmn/stations', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -196,12 +197,20 @@ router.get('/taqmn/stations', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/taqmn/:STID/data', verifyToken, async (req, res) => {
-  const { STID } = req.params;
+  const stationId = String(req.params?.STID ?? '').trim();
   const { startDateTime, endDateTime } = req.query;
 
-  if (![STID, startDateTime, endDateTime].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  const formattedStart = formatDate(startDateTime, 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime, 'yyyy-MM-dd HH:mm', false);
+
+  if (!stationId || !formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
@@ -224,9 +233,9 @@ router.get('/taqmn/:STID/data', verifyToken, async (req, res) => {
     
     const result = await aiotDb
       .request()
-      .input('STID', sql.VarChar, STID)
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
+      .input('STID', sql.VarChar, stationId)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
       .query(query);
 
     return res.status(200).json({
