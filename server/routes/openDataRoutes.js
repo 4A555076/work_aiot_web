@@ -50,6 +50,15 @@ const { formatDate } = require('../utils/commonUtils');
  *         description: 伺服器錯誤
  */
 router.get('/taqmn/stations', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
   try {
     const aiotDb = await getConnection('AIOT');
     
@@ -190,18 +199,26 @@ router.get('/taqmn/stations', verifyToken, async (req, res) => {
  *                       O3h8:
  *                         type: number
  *       '400':
- *         description: 缺少必要參數
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
  *       '500':
  *         description: 伺服器錯誤
  */
 router.get('/taqmn/:STID/data', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
   const stationId = String(req.params?.STID ?? '').trim();
   const { startDateTime, endDateTime } = req.query;
 
   const formattedStart = formatDate(startDateTime, 'yyyy-MM-dd HH:mm', false);
   const formattedEnd = formatDate(endDateTime, 'yyyy-MM-dd HH:mm', false);
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (!stationId || !formattedStart || !formattedEnd) {
     return res.status(400).json({
@@ -213,9 +230,9 @@ router.get('/taqmn/:STID/data', verifyToken, async (req, res) => {
   if (formattedStart > formattedEnd) {
     return res.status(400).json({
       success: false,
-      message: 'Bad request',
+      message: 'Invalid date range',
     });
-  }
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -243,7 +260,7 @@ router.get('/taqmn/:STID/data', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,

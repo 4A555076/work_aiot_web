@@ -213,11 +213,11 @@ router.get('/fire/projects', verifyToken, async (req, res) => {
  *                       durationMinute:
  *                         type: string
  *       '400':
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
  *       '403':
- *         description: 沒有查詢該事件的權限
+ *         description: 沒有操作或存取該資源的權限
  *       '500':
  *         description: 伺服器錯誤
  */
