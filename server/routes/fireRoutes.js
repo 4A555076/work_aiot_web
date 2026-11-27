@@ -246,7 +246,7 @@ router.get('/fire/:ENID/reports', verifyToken, async (req, res) => {
   if (formattedStart > formattedEnd) {
     return res.status(400).json({
       success: false,
-      message: 'Bad request',
+      message: 'Invalid date range',
     });
   }
 
