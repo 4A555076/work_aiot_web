@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
+const { formatDate } = require('../utils/commonUtils');
 
 
 /**
@@ -52,6 +53,15 @@ const { verifyToken } = require('../middleware/authMiddleware');
  */
 router.get('/pcbs', verifyToken, async (req, res) => {
   try {
+    const userId = String(req.user?.ID ?? '').trim();
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Unauthorized',
+      });
+    }
+
     const aiotDb = await getConnection('AIOT');
 
     const query = `
@@ -69,7 +79,7 @@ router.get('/pcbs', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -134,30 +144,45 @@ router.get('/pcbs', verifyToken, async (req, res) => {
  *                       conConfig:
  *                         type: string
  *       '400':
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
  *       '500':
  *         description: 伺服器錯誤
  */
 router.get('/sensors/qaqc/test-serials', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
   const { startDateTime, endDateTime, filterType = 'test' } = req.query;
+  const formattedStart = formatDate(startDateTime, 'yyyy-MM-dd HH:mm:ss', false);
+  const formattedEnd = formatDate(endDateTime, 'yyyy-MM-dd HH:mm:ss', false);
 
-  if (![startDateTime, endDateTime].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (typeof filterType !== 'string' || !['report', 'test'].includes(filterType)) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
   }
 
-  if (!['report', 'test'].includes(filterType)) {
-    return res.status(400).json({ 
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
-  }
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -189,8 +214,8 @@ router.get('/sensors/qaqc/test-serials', verifyToken, async (req, res) => {
 
     const result = await aiotDb
       .request()
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
       .query(query);
 
     return res.status(200).json({
@@ -198,7 +223,7 @@ router.get('/sensors/qaqc/test-serials', verifyToken, async (req, res) => {
       data: result.recordset
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -251,13 +276,40 @@ router.get('/sensors/qaqc/test-serials', verifyToken, async (req, res) => {
  *                     properties:
  *                       PRSN:
  *                         type: string
+ *       '400':
+ *         description: 請求參數錯誤
  *       '401':
  *         description: 身份驗證錯誤
  *       '500':
  *         description: 伺服器錯誤
  */
 router.get('/sensors/qaqc/component-serials', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
   const { SN, keyword } = req.query;
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (SN !== undefined && typeof SN !== 'string') {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (keyword !== undefined && typeof keyword !== 'string') {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedSn = typeof SN === 'string' ? SN.trim() : '';
+  const trimmedKeyword = typeof keyword === 'string' ? keyword.trim() : '';
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -271,14 +323,14 @@ router.get('/sensors/qaqc/component-serials', verifyToken, async (req, res) => {
 
     const request = aiotDb.request();
 
-    if (SN && SN.trim() !== '') {
+    if (trimmedSn !== '') {
       query += ` AND [SN] = @SN`;
-      request.input('SN', sql.VarChar, SN.trim());
+      request.input('SN', sql.VarChar, trimmedSn);
     }
 
-    if (keyword && keyword.trim() !== '') {
+    if (trimmedKeyword !== '') {
       query += ` AND [PRSN] LIKE '%' + @keyword + '%'`;
-      request.input('keyword', sql.VarChar, keyword.trim());
+      request.input('keyword', sql.VarChar, trimmedKeyword);
     }
     
     query += ` ORDER BY [PRSN];`;
@@ -290,7 +342,7 @@ router.get('/sensors/qaqc/component-serials', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -298,6 +350,7 @@ router.get('/sensors/qaqc/component-serials', verifyToken, async (req, res) => {
     });
   }
 });
+
 
 /**
  * @swagger
@@ -392,23 +445,78 @@ router.get('/sensors/qaqc/component-serials', verifyToken, async (req, res) => {
  *                       tagSTID:
  *                         type: string
  *       '400':
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
  *       '500':
  *         description: 伺服器錯誤
  */
 router.get('/sensors/qaqc/health-reports', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
   const { startDateTime, endDateTime, SN, PRSN, validValues } = req.query;
+  const formattedStart = formatDate(startDateTime, 'yyyy-MM-dd HH:mm:ss', false);
+  const formattedEnd = formatDate(endDateTime, 'yyyy-MM-dd HH:mm:ss', false);
 
-  if (![startDateTime, endDateTime].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (!formattedStart || !formattedEnd) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
+
+  if (SN !== undefined && typeof SN !== 'string') {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (PRSN !== undefined && typeof PRSN !== 'string') {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const hasValidValues =
+    validValues !== undefined &&
+    validValues !== null &&
+    String(validValues).trim() !== '';
+
+  let parsedValidValues = null;
+  if (hasValidValues) {
+    if (typeof validValues === 'boolean' || Array.isArray(validValues)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+
+    const num = Number(String(validValues).trim());
+    if (!Number.isFinite(num)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+    parsedValidValues = num;
   }
+  const trimmedSn = typeof SN === 'string' ? SN.trim() : '';
+  const trimmedPrsn = typeof PRSN === 'string' ? PRSN.trim() : '';
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -436,22 +544,22 @@ router.get('/sensors/qaqc/health-reports', verifyToken, async (req, res) => {
     `;
 
     const request = aiotDb.request();
-    request.input('startDateTime', sql.VarChar, startDateTime)
-    request.input('endDateTime', sql.VarChar, endDateTime)
+    request.input('startDateTime', sql.VarChar, formattedStart)
+    request.input('endDateTime', sql.VarChar, formattedEnd)
 
-    if (SN && SN.trim() !== '') {
+    if (trimmedSn !== '') {
       query += ` AND [SN] = @SN`;
-      request.input('SN', sql.VarChar, SN.trim());
+      request.input('SN', sql.VarChar, trimmedSn);
     }
 
-    if (PRSN && PRSN.trim() !== '') {
+    if (trimmedPrsn !== '') {
       query += ` AND [PRSN] LIKE  @PRSN + '%'`;
-      request.input('PRSN', sql.VarChar, PRSN.trim());
+      request.input('PRSN', sql.VarChar, trimmedPrsn);
     }
 
-    if (validValues !== null && validValues !== undefined) {
+    if (hasValidValues) {
       query += ` AND [rangeMax] - [rangeMin] >= @validValues`;
-      request.input('validValues', sql.Decimal, validValues);
+      request.input('validValues', sql.Decimal, parsedValidValues);
     }
 
     const result = await request.query(query);
@@ -461,7 +569,7 @@ router.get('/sensors/qaqc/health-reports', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -469,6 +577,7 @@ router.get('/sensors/qaqc/health-reports', verifyToken, async (req, res) => {
     });
   }
 });
+
 
 /**
  * @swagger
@@ -513,7 +622,16 @@ router.get('/sensors/qaqc/health-reports', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/sensors/qaqc/health-image/:SN/:PRSN', verifyToken, async (req, res) => {
-  const { SN, PRSN } = req.params;
+  const userId = String(req.user?.ID ?? '').trim();
+  const serialNo = String(req.params?.SN ?? '').trim();
+  const partSerialNo = String(req.params?.PRSN ?? '').trim();
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  }
 
   const imageBasePath = path.win32.resolve(
     '\\\\192.168.3.204\\JSEnE_new\\JS99_暫存區\\_datAIOT\\_QAQC01',
@@ -521,8 +639,8 @@ router.get('/sensors/qaqc/health-image/:SN/:PRSN', verifyToken, async (req, res)
 
   // 驗證序號格式，避免路徑穿越攻擊
   const safeNamePattern = /^[a-zA-Z0-9_-]+$/;
-  const isValidParams = [SN, PRSN].every(
-    (value) => typeof value === 'string' && safeNamePattern.test(value)
+  const isValidParams = [serialNo, partSerialNo].every(
+    (value) => safeNamePattern.test(value)
   );
 
   if (!isValidParams) {
@@ -535,8 +653,8 @@ router.get('/sensors/qaqc/health-image/:SN/:PRSN', verifyToken, async (req, res)
   // 組合圖片路徑
   const fileLocation = path.win32.resolve(
     imageBasePath,
-    SN,
-    `${SN}_${PRSN}.jpg`,
+    serialNo,
+    `${serialNo}_${partSerialNo}.jpg`,
   );
 
   // 驗證圖片路徑
@@ -547,25 +665,43 @@ router.get('/sensors/qaqc/health-image/:SN/:PRSN', verifyToken, async (req, res)
       success: false,
       message: 'Invalid image path',
     });
+  };
+
+  if (
+    !relativePath ||
+    relativePath === '..' ||
+    relativePath.startsWith(`..${path.win32.sep}`) ||
+    relativePath.startsWith('../') ||
+    path.win32.isAbsolute(relativePath)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
   }
 
   // 檢查檔案是否存在且可讀取
   fs.access(fileLocation, fs.constants.R_OK, (err) => {
     if (err) {
-      console.error(`Image access error: ${fileLocation}`, err);
+      console.error(`${req.method} ${req.originalUrl} error:`, err.message);
 
-      return res.status(err.code === 'ENOENT' ? 404 : 500).json({
+      if (err.code === 'ENOENT') {
+        return res.status(404).json({
+          success: false,
+          message: 'Not found',
+        });
+      };
+
+      return res.status(500).json({
         success: false,
-        message: err.code === 'ENOENT'
-          ? 'Image not found'
-          : 'Internal server error',
+        message: 'Internal server error',
       });
     }
 
     // 回傳圖片
     res.sendFile(fileLocation, (err) => {
       if (err) {
-        console.error(`Error sending file: ${fileLocation}`, err);
+        console.error(`${req.method} ${req.originalUrl} error:`, sendErr.message);
 
         if (!res.headersSent) {
           return res.status(500).json({
@@ -636,23 +772,29 @@ router.get('/sensors/qaqc/health-image/:SN/:PRSN', verifyToken, async (req, res)
  *                       conConfig:
  *                         type: string
  *       400:
- *         description: 參數錯誤
+ *         description: 請求參數錯誤
  *       '401':
  *         description: 身份驗證錯誤
  *       500:
  *         description: 伺服器錯誤
  */
 router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
-  const { SN } = req.params;
+  const userId = String(req.user?.ID ?? '').trim();
+  const serialNo = String(req.params?.SN ?? '').trim();
 
-  if (![SN].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (!serialNo) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -676,7 +818,7 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
     `;
     const result = await aiotDb
       .request()
-      .input('SN', sql.VarChar, SN)
+      .input('SN', sql.VarChar, serialNo)
       .query(query);
 
     return res.status(200).json({
@@ -684,7 +826,7 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -694,7 +836,6 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
 });
 
 
-
 /**
  * @swagger
  * /aiot/sensors/qaqc/test:
@@ -702,7 +843,7 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
  *     tags:
  *       - Sensor
  *     summary: 新增品質測試紀錄
- *     description: 一次新增多筆測試紀錄，自動產生當日測試序號 SN，格式為 QyyyyMMddNNN。同一批資料共用相同 SN，僅 QAID 為必填。
+ *     description: 一次新增多筆測試紀錄，自動產生當日測試序號 SN，格式為 QyyyyMMddNNN。同一批資料共用相同 SN。QAID、STID、PSERNO、refSTID、refChs、startDateTime、endDateTime 為必填，conConfig 為選填。
  *     security:
  *       - bearerAuth: []
  *     requestBody:
@@ -716,6 +857,12 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
  *               type: object
  *               required:
  *                 - QAID
+ *                 - STID
+ *                 - PSERNO
+ *                 - refSTID
+ *                 - refChs
+ *                 - startDateTime
+ *                 - endDateTime
  *               properties:
  *                 QAID:
  *                   type: string
@@ -724,33 +871,32 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
  *                   example: "QA20250001"
  *                 STID:
  *                   type: string
- *                   nullable: true
- *                   description: 板子型號 (選填)
+ *                   minLength: 1
+ *                   description: 板子型號 (必填)
  *                   example: "BUARS01"
  *                 PSERNO:
  *                   type: string
- *                   nullable: true
- *                   description: 感測器：品號、批號、元件序號 (選填)
+ *                   minLength: 1
+ *                   description: 感測器：品號、批號、元件序號 (必填)
  *                   example: "TEST,TEST,TEST1|TEST,TEST,TEST2|,,|,,|,,|,,|,,|,,|,,|,,|,,|,,|,,|,,"
  *                 refSTID:
  *                   type: string
- *                   nullable: true
- *                   description: 參考電路板編號 (選填)
+ *                   minLength: 1
+ *                   description: 參考電路板編號 (必填)
  *                   example: "BUARS01"
  *                 refChs:
  *                   type: integer
- *                   nullable: true
- *                   description: 參考測項編號 (選填)
+ *                   description: 參考測項編號 (必填)
  *                   example: 3
  *                 startDateTime:
  *                   type: string
- *                   nullable: true
- *                   description: 開始時間 (格式 yyyy-MM-dd HH:mm，選填)
+ *                   minLength: 1
+ *                   description: 開始時間 (格式 yyyy-MM-dd HH:mm，必填)
  *                   example: "2026-11-17 16:09"
  *                 endDateTime:
  *                   type: string
- *                   nullable: true
- *                   description: 結束時間 (格式 yyyy-MM-dd HH:mm，選填)
+ *                   minLength: 1
+ *                   description: 結束時間 (格式 yyyy-MM-dd HH:mm，必填)
  *                   example: "2026-11-19 16:09"
  *                 conConfig:
  *                   type: string
@@ -772,27 +918,36 @@ router.get('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
  *                   type: string
  *                   example: "新增成功"
  *       '400':
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
  *       '500':
  *         description: 伺服器錯誤
  */
 router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
-  const { ID } = req.user;
+  const userId = String(req.user?.ID ?? '').trim();
   const requestData = req.body;
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (!Array.isArray(requestData) || requestData.length === 0) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
-  // 驗證每筆資料
-  const isValidRequest = requestData.every((item) => {
+  for (const item of requestData) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return false;
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
     }
 
     const {
@@ -806,22 +961,36 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
       conConfig,
     } = item;
 
-    return (
-      [QAID].every(
+    const isValidFields =
+      [QAID, STID, PSERNO, refSTID, startDateTime, endDateTime].every(
         value => typeof value === 'string' && value.trim()
       ) &&
-      [STID, PSERNO, refSTID, startDateTime, endDateTime, conConfig].every(
-        value => value == null || typeof value === 'string'
-      ) &&
-      (refChs == null || Number.isInteger(refChs))
-    );
-  });
+      Number.isInteger(refChs) &&
+      (conConfig == null || typeof conConfig === 'string');
 
-  if (!isValidRequest) {
-    return res.status(400).json({
-      success: false,
-      message: 'Bad request',
-    });
+    if (!isValidFields) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+
+    const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+    const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+    if (!formattedStart || !formattedEnd) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    };
+
+    if (formattedStart > formattedEnd) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid date range',
+      });
+    };
   }
 
   let transaction;
@@ -887,7 +1056,7 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
 
       return res.status(400).json({
         success: false,
-        message: 'Daily SN limit exceeded',
+        message: 'Bad request',
       });
     }
 
@@ -910,6 +1079,9 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
       endDateTime,
       conConfig,
     } of requestData) {
+      const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+      const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
       await transaction
         .request()
         .input('SN', sql.VarChar, newSN)
@@ -919,9 +1091,9 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
         .input('refSTID', sql.VarChar, refSTID)
         .input('refChs', sql.Int, refChs)
         .input('qaCease', sql.Int, 1)
-        .input('amdEID', sql.VarChar, ID)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
+        .input('amdEID', sql.VarChar, userId)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
         .input('conConfig', sql.NVarChar, conConfig)
         .query(query2);
     }
@@ -939,11 +1111,11 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
         await transaction.rollback();
         transactionStarted = false;
       } catch (rollbackError) {
-        console.error('Rollback error:', rollbackError);
+        console.error('Rollback error:', rollbackError.message);
       }
     }
 
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -960,7 +1132,7 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
  *     tags:
  *       - Sensor
  *     summary: 啟動品質測試計算
- *     description: 根據測試序號 SN，刪除原有的品保品管測試報告，並將對應測試紀錄的 qaCease 設為 0，以啟動重新計算。
+ *     description: 根據測試序號 SN 確認測試紀錄存在後，刪除原有的品保品管測試報告，並啟動重新計算。
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -989,15 +1161,23 @@ router.post('/sensors/qaqc/test', verifyToken, async (req, res) => {
  *         description: 請求參數錯誤
  *       '401':
  *         description: 身份驗證錯誤
+ *       '404':
+ *         description: 查無指定資源
  *       '500':
  *         description: 伺服器錯誤
  */
 router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) => {
-  const { SN } = req.params;
+  const userId = String(req.user?.ID ?? '').trim();
+  const serialNo = String(req.params?.SN ?? '').trim();
 
-  if (![SN].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  }
+
+  if (!serialNo) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
@@ -1014,6 +1194,27 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
     await transaction.begin();
     transactionStarted = true;
 
+    const checkQuery = `
+      SELECT TOP (1) 1
+      FROM [AIOT].[dbo].[logQaqcN]
+      WHERE [SN] = @SN;
+    `;
+
+    const checkResult = await transaction
+      .request()
+      .input('SN', sql.VarChar, serialNo)
+      .query(checkQuery);
+
+    if (checkResult.recordset.length === 0) {
+      await transaction.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Not found',
+      });
+    }
+
     const query = `
       DELETE FROM [AIOT].[dbo].[logQaqcNRpt] 
       WHERE [SN] = @SN;
@@ -1021,7 +1222,7 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
 
     await transaction
       .request()
-      .input('SN', sql.VarChar, SN)
+      .input('SN', sql.VarChar, serialNo)
       .query(query);
 
     const query2 = `
@@ -1032,7 +1233,7 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
 
     await transaction
       .request()
-      .input('SN', sql.VarChar, SN)
+      .input('SN', sql.VarChar, serialNo)
       .query(query2);
 
     await transaction.commit();
@@ -1048,11 +1249,11 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
         await transaction.rollback();
         transactionStarted = false;
       } catch (rollbackError) {
-        console.error('Rollback error:', rollbackError);
+        console.error('Rollback error:', rollbackError.message);
       }
     }
 
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1069,7 +1270,7 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
  *     tags:
  *       - Sensor
  *     summary: 修改品質測試紀錄
- *     description: 根據測試序號(SN)批次修改感測器品質測試紀錄，透過 SN 與 QAID 定位資料，不修改 SN、QAID 及 STID。
+ *     description: 根據測試序號(SN)批次修改感測器品質測試紀錄，透過 SN 與 QAID 定位資料，不修改 SN、QAID 及 STID。選填欄位傳入 null 或空字串會轉為 null 儲存。
  *     security:
  *       - bearerAuth: []
  *     parameters:
@@ -1107,12 +1308,12 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
  *                     PSERNO:
  *                       type: string
  *                       nullable: true
- *                       description: 感測器：品號、批號、元件序號 (選填)
+ *                       description: 感測器：品號、批號、元件序號 (選填，空字串轉為 null)
  *                       example: "TEST,TEST,TEST1|TEST,TEST,TEST2"
  *                     refSTID:
  *                       type: string
  *                       nullable: true
- *                       description: 參考電路板編號 (選填)
+ *                       description: 參考電路板編號 (選填，空字串轉為 null)
  *                       example: "BUARS02"
  *                     refChs:
  *                       type: integer
@@ -1122,17 +1323,17 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
  *                     startDateTime:
  *                       type: string
  *                       nullable: true
- *                       description: 開始時間 (格式 yyyy-MM-dd HH:mm，選填)
+ *                       description: 開始時間 (格式 yyyy-MM-dd HH:mm，選填，不可晚於 endDateTime)
  *                       example: "2026-11-19 14:36"
  *                     endDateTime:
  *                       type: string
  *                       nullable: true
- *                       description: 結束時間 (格式 yyyy-MM-dd HH:mm，選填)
+ *                       description: 結束時間 (格式 yyyy-MM-dd HH:mm，選填，不可早於 startDateTime)
  *                       example: "2026-11-20 14:36"
  *                     conConfig:
  *                       type: string
  *                       nullable: true
- *                       description: 測試設定說明 (選填，允許 null 或空字串)
+ *                       description: 測試設定說明 (選填，允許 null 或空字串，空字串轉為 null)
  *                       example: ""
  *           example:
  *             records:
@@ -1165,32 +1366,40 @@ router.post('/sensors/qaqc/test/:SN/calculate', verifyToken, async (req, res) =>
  *                   type: string
  *                   example: "修改成功"
  *       '400':
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       '401':
  *         description: 身份驗證錯誤
+ *       '404':
+ *         description: 查無指定資源
  *       '500':
  *         description: 伺服器錯誤
  */
 router.put('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
-  const { SN } = req.params;
-  const { records } = req.body;
+  const userId = String(req.user?.ID ?? '').trim();
+  const serialNo = String(req.params?.SN ?? '').trim();
+  const { records } = req.body ?? {};
 
-if (
-    ![SN].every(
-      value => typeof value === 'string' && value.trim()
-    ) ||
-    !Array.isArray(records) ||
-    records.length === 0
-  ) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  }
+
+  if (!serialNo || !Array.isArray(records) || records.length === 0) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
   }
 
-  const isValidRequest = records.every((item) => {
+  // 驗證每筆資料
+  for (const item of records) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return false;
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
     }
 
     const {
@@ -1203,22 +1412,41 @@ if (
       conConfig,
     } = item;
 
-    return (
-      [QAID].every(
-        value => typeof value === 'string' && value.trim()
-      ) &&
+    const isValidFields =
+      typeof QAID === 'string' &&
+      QAID.trim() !== '' &&
       [PSERNO, refSTID, startDateTime, endDateTime, conConfig].every(
         value => value == null || typeof value === 'string'
       ) &&
-      (refChs == null || Number.isInteger(refChs))
-    );
-  });
+      (refChs == null || Number.isInteger(refChs));
 
-  if (!isValidRequest) {
-    return res.status(400).json({
-      success: false,
-      message: 'Bad request',
-    });
+    if (!isValidFields) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+
+    const formattedStart = startDateTime?.trim()
+      ? formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm:ss', false)
+      : null;
+    const formattedEnd = endDateTime?.trim()
+      ? formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm:ss', false)
+      : null;
+
+    if ((startDateTime?.trim() && !formattedStart) || (endDateTime?.trim() && !formattedEnd)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Bad request',
+      });
+    }
+
+    if (formattedStart && formattedEnd && formattedStart > formattedEnd) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid date range',
+      });
+    }
   }
 
   let transaction;
@@ -1228,8 +1456,29 @@ if (
     const aiotDb = await getConnection('AIOT');
 
     transaction = new sql.Transaction(aiotDb);
-    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+    await transaction.begin();
     transactionStarted = true;
+
+    const checkQuery = `
+      SELECT TOP (1) 1
+      FROM [AIOT].[dbo].[logQaqcN]
+      WHERE [SN] = @SN;
+    `;
+
+    const checkResult = await transaction
+      .request()
+      .input('SN', sql.VarChar, serialNo)
+      .query(checkQuery);
+
+    if (checkResult.recordset.length === 0) {
+      await transaction.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Not found',
+      });
+    }
 
     const query2 = `
       UPDATE [AIOT].[dbo].[logQaqcN]
@@ -1251,16 +1500,22 @@ if (
       endDateTime,
       conConfig,
     } of records) {
+      const normalizedPserno = typeof PSERNO === 'string' && PSERNO.trim() !== '' ? PSERNO.trim() : null;
+      const normalizedRefStid = typeof refSTID === 'string' && refSTID.trim() !== '' ? refSTID.trim() : null;
+      const normalizedConConfig = typeof conConfig === 'string' && conConfig.trim() !== '' ? conConfig : null;
+      const formattedStart = startDateTime?.trim() ? formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false) : null;
+      const formattedEnd = endDateTime?.trim() ? formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false) : null;
+
       await transaction
         .request()
-        .input('SN', sql.VarChar, SN)
+        .input('SN', sql.VarChar, serialNo)
         .input('QAID', sql.VarChar, QAID)
-        .input('PSERNO', sql.VarChar, PSERNO)
-        .input('refSTID', sql.VarChar, refSTID)
-        .input('refChs', sql.Int, refChs)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
-        .input('conConfig', sql.NVarChar, conConfig )
+        .input('PSERNO', sql.VarChar, normalizedPserno)
+        .input('refSTID', sql.VarChar, normalizedRefStid)
+        .input('refChs', sql.Int, refChs ?? null)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
+        .input('conConfig', sql.NVarChar, normalizedConConfig)
         .query(query2);
     }
 
@@ -1277,11 +1532,11 @@ if (
         await transaction.rollback();
         transactionStarted = false;
       } catch (rollbackError) {
-        console.error('Rollback error:', rollbackError);
+        console.error('Rollback error:', rollbackError.message);
       }
     }
 
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1327,20 +1582,28 @@ if (
  *         description: 請求參數錯誤
  *       '401':
  *         description: 身份驗證錯誤
+ *       '404':
+ *         description: 查無指定資源
  *       '500':
  *         description: 伺服器錯誤
  */
 router.delete('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
-  const { SN } = req.params;
+  const userId = String(req.user?.ID ?? '').trim();
+  const serialNo = String(req.params?.SN ?? '').trim();
 
-  if (![SN].every(
-    value => typeof value === 'string' && value.trim()
-  )) {
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (!serialNo) {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
   let transaction;
   let transactionStarted = false;
@@ -1352,16 +1615,37 @@ router.delete('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
     await transaction.begin();
     transactionStarted = true;
 
+    const checkQuery = `
+      SELECT TOP (1) 1
+      FROM [AIOT].[dbo].[logQaqcN]
+      WHERE [SN] = @SN;
+    `;
+
+    const checkResult = await transaction
+      .request()
+      .input('SN', sql.VarChar(20), serialNo)
+      .query(checkQuery);
+
+    if (checkResult.recordset.length === 0) {
+      await transaction.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Not found',
+      });
+    };
+
     const query = 'DELETE FROM [AIOT].[dbo].[logQaqcNRpt] WHERE [SN] = @SN;';
     await transaction
       .request()
-      .input('SN', sql.VarChar, SN)
+      .input('SN', sql.VarChar, serialNo)
       .query(query);
 
     const query2 = 'DELETE FROM [AIOT].[dbo].[logQaqcN] WHERE [SN] = @SN;';
     await transaction
       .request()
-      .input('SN', sql.VarChar, SN)
+      .input('SN', sql.VarChar, serialNo)
       .query(query2);
 
     await transaction.commit();
@@ -1377,11 +1661,11 @@ router.delete('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
         await transaction.rollback();
         transactionStarted = false;
       } catch (rollbackError) {
-        console.error('Rollback error:', rollbackError);
+        console.error('Rollback error:', rollbackError.message);
       }
     }
 
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1468,8 +1752,49 @@ router.delete('/sensors/qaqc/test/:SN', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/sensors/replace', verifyToken, async (req, res) => {
-  const { ID } = req.user;
+  const userId = String(req.user?.ID ?? '').trim();
   const { station, PRSN, startDateTime, endDateTime } = req.query;
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  const queryParams = [station, PRSN, startDateTime, endDateTime];
+  if (queryParams.some(value => value !== undefined && typeof value !== 'string')) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedStation = typeof station === 'string' ? station.trim() : '';
+  const trimmedPrsn = typeof PRSN === 'string' ? PRSN.trim() : '';
+  const formattedStart = typeof startDateTime === 'string' && startDateTime.trim() !== ''
+    ? formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false)
+    : null;
+  const formattedEnd = typeof endDateTime === 'string' && endDateTime.trim() !== ''
+    ? formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false)
+    : null;
+
+  if (
+    (typeof startDateTime === 'string' && startDateTime.trim() !== '' && !formattedStart) ||
+    (typeof endDateTime === 'string' && endDateTime.trim() !== '' && !formattedEnd)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart && formattedEnd && formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -1515,26 +1840,26 @@ router.get('/sensors/replace', verifyToken, async (req, res) => {
     `;
 
     const request = aiotDb.request();
-    request.input('UserId', sql.VarChar, ID);
+    request.input('UserId', sql.VarChar, userId);
 
-    if (station && station.trim() !== '') {
+    if (trimmedStation !== '') {
       query += ` AND (X.[STID] = @station OR S.[IIT] = @station)`;
-      request.input('station', sql.VarChar, station.trim());
+      request.input('station', sql.VarChar, trimmedStation);
     }
 
-    if (PRSN && PRSN.trim() !== '') {
+    if (trimmedPrsn !== '') {
       query += ` AND A.[PRSN] LIKE @PRSN`;
-      request.input('PRSN', sql.VarChar, `%${PRSN.trim()}%`);
+      request.input('PRSN', sql.VarChar, `%${trimmedPrsn}%`);
     }
 
-    if (startDateTime && startDateTime.trim() !== '') {
+    if (formattedStart) {
       query += ` AND A.[amdDate] >= @startDateTime`;
-      request.input('startDateTime', sql.VarChar, startDateTime.trim());
+      request.input('startDateTime', sql.VarChar, formattedStart);
     }
 
-    if (endDateTime && endDateTime.trim() !== '') {
+    if (formattedEnd) {
       query += ` AND A.[amdDate] <= @endDateTime`;
-      request.input('endDateTime', sql.VarChar, endDateTime.trim());
+      request.input('endDateTime', sql.VarChar, formattedEnd);
     }
 
     query += ` ORDER BY A.[amdDate] DESC;`;
@@ -1546,7 +1871,7 @@ router.get('/sensors/replace', verifyToken, async (req, res) => {
       data: result.recordset,
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1554,7 +1879,6 @@ router.get('/sensors/replace', verifyToken, async (req, res) => {
     });
   }
 });
-
 
 
 /**
@@ -1608,13 +1932,22 @@ router.get('/sensors/replace', verifyToken, async (req, res) => {
  *         description: 請求參數錯誤
  *       '401':
  *         description: 身份驗證錯誤
+ *       '404':
+ *         description: 查無指定資源
  *       '500':
  *         description: 伺服器錯誤
  */
-
 router.post('/sensors/replace', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
   const { PJID, STID, newSensorSn } = req.body;
   const { ID } = req.user;
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![PJID, STID, newSensorSn].every(
     value => typeof value === 'string' && value.trim()
@@ -1623,8 +1956,11 @@ router.post('/sensors/replace', verifyToken, async (req, res) => {
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedNewSensorSn = newSensorSn.trim();
 
   let transaction;
   let transactionStarted = false;
@@ -1652,27 +1988,40 @@ router.post('/sensors/replace', verifyToken, async (req, res) => {
 
     const result = await transaction
       .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('station', sql.VarChar, STID)
-      .input('newSensorSn', sql.VarChar, newSensorSn)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('station', sql.VarChar, trimmedStid)
+      .input('newSensorSn', sql.VarChar, trimmedNewSensorSn)
       .query(query);
 
-    const station = result.recordsets[0][0];
-    const sensor = result.recordsets[1][0];
+    const station = result.recordsets[0]?.[0];
+    const sensor = result.recordsets[1]?.[0];
+
+    if (!station || !sensor) {
+      await transaction.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Not found',
+      });
+    }
 
     const parKey = Object.keys(station).find(
-      (k) => k.startsWith('ParName') && station[k] === 'PM2.5',
+      (k) => /^ParName[1-8]$/.test(k) && station[k] === 'PM2.5'
     );
 
     if (!parKey) {
-      return res.status(400).json({ 
-        success: false, 
-        message: 'PM2.5 Not found' 
+      await transaction.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Not found',
       });
     }
 
     const parNumber = Number(parKey.replace('ParName', ''));
-    const conNote = `${PJID},${STID},${parNumber}`;
+    const conNote = `${trimmedPjid},${trimmedStid},${parNumber}`;
 
     const query2 = `
         SELECT TOP (1) *
@@ -1723,14 +2072,14 @@ router.post('/sensors/replace', verifyToken, async (req, res) => {
       .request()
       .input('slpC', sql.Decimal(12, 5), sensor.slpC)
       .input('itcC', sql.Decimal(12, 5), sensor.itcC)
-      .input('PJID', sql.VarChar, PJID)
-      .input('station', sql.VarChar, STID)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('station', sql.VarChar, trimmedStid)
       .input('SN', sql.VarChar, sensor.SN)
       .input('PSERNO', sql.VarChar, sensor.PSERNO)
       .input('BACHNO', sql.VarChar, sensor.BACHNO)
       .input('PRSN', sql.VarChar, sensor.PRSN)
-      .input('conNote', sql.VarChar, `${PJID},${STID},${parNumber}`)
-      .input('amdEID', sql.VarChar, ID)
+      .input('conNote', sql.VarChar, conNote)
+      .input('amdEID', sql.VarChar, userId)
       .query(query4);
 
     await transaction.commit();
@@ -1747,11 +2096,11 @@ router.post('/sensors/replace', verifyToken, async (req, res) => {
         await transaction.rollback();
         transactionStarted = false;
       } catch (rollbackError) {
-        console.error('Rollback error:', rollbackError);
+        console.error('Rollback error:', rollbackError.message);
       }
     }
 
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
