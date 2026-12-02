@@ -46,17 +46,19 @@ export const getStationDashboardWindVector = async ({ PJID, STID, ...params }) =
   return response.data.data;
 };
 
-export const getStationDashboardTable = async (params) => {
-  const response = await api.post('/stations/dashboard/table', params);
+export const getStationDashboardTable = async ({ PJID, STID, ...params }) => {
+  const response = await api.get(`/analytics/${PJID}/${STID}/table`, { 
+    params: params 
+  });
+
   return response.data.data;
 };
 
-export const getStationDashboardDailyReport = async ({
-  PJID, STID, startDateTime, endDateTime, modelType,
-}) => {
+export const getStationDashboardDailyReport = async ({ PJID, STID, ...params }) => {
   const response = await api.get(`/analytics/${PJID}/${STID}/daily-report`, {
-    params: { startDateTime, endDateTime, modelType },
+    params: params,
   });
+
   return response.data.data;
 };
 
@@ -110,17 +112,19 @@ export const getEpaDashboardWindVector = async ({ STID, ...params }) => {
   return response.data.data;
 };
 
-export const getEpaDashboardTable = async (params) => {
-  const response = await api.post('/open-data/dashboard/table', params);
+export const getEpaDashboardDailyReport = async ({ STID, ...params }) => {
+  const response = await api.get(`/epa/analytics/${STID}/daily-report`, {
+    params: params,
+  });
+
   return response.data.data;
 };
 
-export const getEpaDashboardDailyReport = async ({
-  STID, startDateTime, endDateTime, modelType,
-}) => {
-  const response = await api.get(`/epa/analytics/${STID}/daily-report`, {
-    params: { startDateTime, endDateTime, modelType },
+export const getEpaDashboardTable = async ({ STID, ...params }) => {
+  const response = await api.get(`/epa/analytics/${STID}/table`, {
+    params: params
   });
+
   return response.data.data;
 };
 

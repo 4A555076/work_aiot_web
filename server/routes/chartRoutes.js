@@ -5,8 +5,6 @@ const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
 const { 
   getDatePart,
-  getHourKey,
-  formatToHourISO,
   formatToDayISO,
   formatToSqlDateTime,
 } = require('../utils/dateUtils');
@@ -18,6 +16,7 @@ const {
 const {
   formatLineData,
   formatDailyReportData,
+  formatTableData,
   parseBoxplotOptions,
   formatBoxplotData,
   formatHeatmapData,
@@ -134,7 +133,7 @@ const getStationChartData = async ({
 
   const models = Array.from({ length: 8 }, (_, i) => i + 1)
     .flatMap((i) => {
-      const name = formatChemicalFormula(modelRow[`ParName${i}`], 'subscript');
+      const name = formatChemicalFormula(modelRow[`ParName${i}`]?.trim(), 'subscript');
       if (!name) return [];
 
       const unit = modelRow[`ParUnit${i}`] || '';
@@ -1572,117 +1571,191 @@ router.get('/analytics/:PJID/:STID/daily-report', verifyToken, async (req, res) 
 });
 
 
-// 測站資料表
-router.post('/stations/dashboard/table', verifyToken, async (req, res) => {
-  const { role } = req.user;
+/**
+ * @swagger
+ * /aiot/analytics/{PJID}/{STID}/table:
+ *   get:
+ *     tags:
+ *       - Chart
+ *     summary: 查詢測站歷史資料表
+ *     description: 根據專案、測站、資料類型及時間區間查詢歷史資料，並驗證測站權限。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "200209"
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "3100075"
+ *       - in: query
+ *         name: startDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 00:00"
+ *       - in: query
+ *         name: endDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 23:59"
+ *       - in: query
+ *         name: type
+ *         required: true
+ *         schema:
+ *           type: string
+ *           enum: [T01, T05, T60]
+ *         description: 資料類型，分別為 1 分鐘、5 分鐘及整點資料
+ *         example: "T05"
+ *       - in: query
+ *         name: modelTypes
+ *         style: form
+ *         explode: true
+ *         schema:
+ *           type: array
+ *           items:
+ *             type: string
+ *         description: 測項名稱，可重複傳入。省略時回傳所有可用測項，Count 欄位限 ERP 角色。
+ *         example: ["PM2.5", "PM2.5 Count"]
+ *       - in: query
+ *         name: flagOnly
+ *         schema:
+ *           type: boolean
+ *           default: false
+ *         description: 是否附加所選測項的 Flag 欄位
+ *     responses:
+ *       200:
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   description: 依資料時間升冪排列，查無資料時回傳空陣列。
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                         format: date-time
+ *                         nullable: true
+ *                     additionalProperties: true
+ *                   example:
+ *                     - Date_Time: "2026-11-23T00:00:00.000Z"
+ *                       "PM₂.₅": "12.5"
+ *       400:
+ *         description: 請求參數錯誤
+ *       401:
+ *         description: 身份驗證錯誤
+ *       403:
+ *         description: 沒有查詢該測站資料的權限
+ *       500:
+ *         description: 伺服器錯誤
+ */
+router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, timeType, modelTypes, flagOnly } = req.query ?? {};
+  const selectedModelTypes = modelTypes === undefined ? [] : [modelTypes].flat();
 
-  if (!role) {
-    return res.status(401).json({ success: false, message: 'Role is missing.' });
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID, STID, startDateTime, endDateTime, timeType, ...selectedModelTypes].every(
+      (value) => typeof value === 'string' && value.trim()
+    ) ||
+    !['T01', 'T05', 'T60'].includes(timeType.trim()) ||
+    (flagOnly !== undefined &&
+      (typeof flagOnly !== 'string' || !['true', 'false'].includes(flagOnly.trim())))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
   }
 
-  const validation = validateDashboardReportRequest(req.body, {
-    source: 'station',
-    reportType: 'data',
-  });
-  if (!validation.ok) {
-    return res.status(validation.status).json(validation.response);
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedTimeType = timeType.trim();
+  const isFlagOnly = typeof flagOnly === 'string' && flagOnly.trim() === 'true';
+
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
   }
-  const {
-    PJID,
-    STID,
-    startDateTime,
-    endDateTime,
-    timeType,
-    modelTypes,
-    flagOnly,
-  } = validation.value;
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
 
   try {
-    const aiotDb = await getConnection('AIOT');
+    const result = await getStationChartData({
+      PJID: trimmedPjid,
+      STID: trimmedStid,
+      ID: userId,
+      role: userRole,
+      type: trimmedTimeType,
+      startDateTime: formattedStart,
+      endDateTime: formattedEnd,
+    });
 
-    const query = `
-      SELECT TOP (1)
-        B.[ParName1],B.[ParName2],B.[ParName3],B.[ParName4],B.[ParName5],B.[ParName6],B.[ParName7],B.[ParName8]
-      FROM [AIOT].[dbo].[ctrlStation] A
-      INNER JOIN [AIOT].[dbo].[cfgModel] B
-        ON A.[Model] = B.[Model]
-      WHERE A.[ProjID] = @PJID
-        AND A.[STID] = @STID;
-    `;
-
-    const result = await aiotDb
-      .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('STID', sql.VarChar, STID)
-      .query(query);
-
-    if (!result.recordset.length) {
-      return res.status(404).json({ success: false, message: 'Station/Model not found.' });
+    if (!result) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
     }
 
-    const parameterNames = result.recordset[0];
-    const selectedModelTypes = new Set(
-      (Array.isArray(modelTypes) ? modelTypes : [modelTypes])
-        .map((modelType) => typeof modelType === 'string' ? modelType.trim() : '')
-        .filter(Boolean),
+    const { models, rows } = result;
+    const modelNames = new Set(
+      selectedModelTypes.map((name) =>
+        formatChemicalFormula(name, 'subscript')
+      )
     );
-    const parameters = Array.from({ length: 8 }, (_, offset) => {
-      const index = offset + 1;
-      const name = formatChemicalFormula(parameterNames[`ParName${index}`]?.trim(), "subscript");
-      return { index, name };
-    }).filter(({ name }) => name);
+    const selectedModels = models.filter(
+      ({ name }) => modelNames.size === 0 || modelNames.has(name)
+    );
 
-    const query2 = `EXEC dbo.GetData @STID = @STID, @PROJID = @PJID, @FDATE = @startDateTime, @TDATE = @endDateTime, @TYPE = @timeType;`;
+    const table = formatTableData(rows, selectedModels, isFlagOnly);
 
-    const result2 = await aiotDb
-      .request()
-      .input('STID', sql.VarChar, STID)
-      .input('PJID', sql.VarChar, PJID)
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
-      .input('timeType', sql.VarChar, timeType)
-      .query(query2);
-
-    const includeAll = !selectedModelTypes.size;
-
-    const report = result2.recordset
-      .map((sourceRow) => {
-        const row = { Date_Time: sourceRow.Date_Time ?? null };
-
-        parameters.forEach(({ index, name }) => {
-          const countName = `${name} Count`;
-          const includeValue = includeAll || selectedModelTypes.has(name);
-          const includeCount = includeAll || selectedModelTypes.has(countName);
-
-          if (includeValue) {
-            row[name] = formatTruncateDecimal(sourceRow[`Value${index}`], 1, true);
-          }
-
-          if (includeCount) {
-            row[countName] = formatTruncateDecimal(sourceRow[`Count${index}`], 1, true);
-          }
-
-          if (flagOnly && (includeValue || includeCount)) {
-            row[`${name} Flag`] = sourceRow[`Status${index}`] ?? null;
-          }
-        });
-
-        return row;
-      })
-      .sort((a, b) => {
-        return new Date(a.Date_Time).getTime() - new Date(b.Date_Time).getTime();
-      });
-
-    return res.status(200).json(createDashboardReportResponse(report, {
-      source: 'station',
-      reportType: 'data',
-      filters: validation.value,
-    }));
-    
+    return res.status(200).json({
+      success: true,
+      data: table,
+    });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: 'Internal server error',
     });
@@ -2943,7 +3016,7 @@ router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) =>
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -2977,182 +3050,168 @@ router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) =>
 });
 
 
-router.post('/open-data/dashboard/table', verifyToken, async (req, res) => {
-    const validation = validateDashboardReportRequest(req.body, {
-      source: 'epa',
-      reportType: 'data',
+/**
+ * @swagger
+ * /aiot/epa/analytics/{STID}/table:
+ *   get:
+ *     tags:
+ *       - Chart
+ *     summary: 查詢環境部測站歷史資料表
+ *     description: 依測站及時間區間查詢整點歷史紀錄，回傳所選測項。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "1"
+ *       - in: query
+ *         name: startDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 00:00"
+ *       - in: query
+ *         name: endDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 23:59"
+ *       - in: query
+ *         name: modelTypes
+ *         style: form
+ *         explode: true
+ *         schema:
+ *           type: array
+ *           items:
+ *             type: string
+ *         description: 測項代碼或名稱，可重複傳入。省略時回傳所有測項。
+ *         example: [PM25, PM10]
+ *     responses:
+ *       200:
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   description: 依時間升冪排列，查無紀錄時回傳空陣列。
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                         format: date-time
+ *                     additionalProperties:
+ *                       type: string
+ *                       nullable: true
+ *                   example:
+ *                     - Date_Time: "2026-11-23T00:00:00.000Z"
+ *                       PM25: "12.5"
+ *       400:
+ *         description: 請求參數錯誤
+ *       401:
+ *         description: 身份驗證錯誤
+ *       500:
+ *         description: 伺服器錯誤
+ */
+router.get('/epa/analytics/:STID/table', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime, modelTypes } = req.query ?? {};
+  const selectedModelTypes = modelTypes === undefined ? [] : [modelTypes].flat();
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
     });
-    if (!validation.ok) {
-      return res.status(validation.status).json(validation.response);
-    }
-    const { STID, startDateTime, endDateTime, modelTypes } = validation.value;
-
-    try {
-      const aiotDb = await getConnection('AIOT');
-      const models = EPA_MODELS;
-
-      let selectedColumnNames = [];
-
-
-      if ( Array.isArray(modelTypes) && modelTypes.length ) {
-        const selectedColumns = new Set();
-
-        for (const requested of modelTypes) {
-          const requestedName = String(
-            requested || ''
-          ).split(/\s|\(/)[0];
-
-          const matchedModel = models.find(
-            (model) =>
-              model.value === requested ||
-              model.name === requested ||
-              model.label === requested ||
-              model.value === requestedName ||
-              model.name === requestedName
-          );
-
-          if (matchedModel) {
-            selectedColumns.add(
-              matchedModel.value
-            );
-          }
-        }
-
-        if (!selectedColumns.size) {
-          return res.status(400).json({
-            success: false,
-            message: '查無有效的測項。',
-          });
-        }
-
-        selectedColumnNames = [ ...selectedColumns ];
-      }
-
-      let selectColumns;
-
-      if (selectedColumnNames.length) {
-        selectColumns = [
-          `
-          CONVERT(
-            VARCHAR(23),
-            [Date_Time],
-            121
-          ) AS [Date_Time]
-          `,
-          ...selectedColumnNames.map(
-            (column) => `[${column}]`
-          ),
-        ].join(',');
-      } else {
-
-        selectedColumnNames = models.map(
-          (model) => model.value
-        );
-
-        selectColumns = [
-          `
-          CONVERT(
-            VARCHAR(23),
-            [Date_Time],
-            121
-          ) AS [Date_Time]
-          `,
-          ...selectedColumnNames.map(
-            (column) => `[${column}]`
-          ),
-        ].join(',');
-      }
-
-      const sqlStartDateTime = formatToSqlDateTime(startDateTime);
-      const sqlEndDateTime = formatToSqlDateTime(endDateTime);
-
-      const query = `
-        SELECT ${selectColumns}
-        FROM [OPENDATA].[dbo].[dTAQMNT60]
-        WHERE [STID] = @STID
-          AND [Date_Time]
-          BETWEEN @startDateTime AND @endDateTime
-        ORDER BY [Date_Time] ASC
-      `;
-
-      const result = await aiotDb
-        .request()
-        .input('STID', sql.VarChar, STID)
-        .input('startDateTime', sql.VarChar, sqlStartDateTime)
-        .input('endDateTime', sql.VarChar, sqlEndDateTime)
-        .query(query);
-
-      const fillMissingHourlyData = (rows, start, end, columns) => {
-        const dataMap = new Map();
-
-        rows.forEach((item) => {
-          const key = getHourKey(item.Date_Time);
-          dataMap.set(key, item);
-        });
-
-        const formattedStart = formatToHourISO(start);
-        const formattedEnd = formatToHourISO(end);
-
-        const current = new Date(formattedStart);
-        const endDate = new Date(formattedEnd);
-
-        const filledData = [];
-        for (
-          let timestamp = current.getTime();
-          timestamp <= endDate.getTime();
-          timestamp += 60 * 60 * 1000
-        ) {
-          const currentDate = new Date(timestamp);
-          const currentISO = currentDate.toISOString();
-          const hourKey = getHourKey(currentISO);
-          const existing = dataMap.get(hourKey);
-
-          if (existing) {
-            filledData.push({
-              ...existing,
-              Date_Time: formatToHourISO(existing.Date_Time),
-            });
-
-          } else {
-            const missingRow = { Date_Time: currentISO };
-
-            columns.forEach(
-              (column) => {
-                missingRow[column] = null;
-              }
-            );
-
-            filledData.push( missingRow );
-          }
-        }
-
-        return filledData;
-      };
-
-      const data =
-        fillMissingHourlyData(
-          result.recordset || [],
-          startDateTime,
-          endDateTime,
-          selectedColumnNames
-        );
-
-      return res.status(200).json(createDashboardReportResponse(data, {
-        source: 'epa',
-        reportType: 'data',
-        filters: validation.value,
-      }));
-
-    } catch (error) {
-      console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-      return res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-      });
-    }
   }
-);
+
+  if (![STID, startDateTime, endDateTime, ...selectedModelTypes].every(
+    value => typeof value === 'string' && value.trim()
+  )) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  const trimmedStid = STID.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
+  const requestedModels = new Set(selectedModelTypes.map(value => value.trim()));
+  const models = EPA_MODELS.filter(({ value, name, label }) =>
+    !requestedModels.size ||
+    requestedModels.has(value) ||
+    requestedModels.has(name) ||
+    requestedModels.has(label)
+  );
+
+  if (!models.length) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+    const query = `
+      SELECT *
+      FROM [OPENDATA].[dbo].[dTAQMNT60]
+      WHERE [STID] = @STID
+        AND [Date_Time] BETWEEN @startDateTime AND @endDateTime
+    `;
+
+    const result = await aiotDb.request()
+      .input('STID', sql.VarChar, trimmedStid)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
+      .query(query);
+
+    const tableModels = models.map(({ value }) => ({ name: value, value }));
+    const data = formatTableData(result.recordset, tableModels);
+
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
 
 
 router.post('/open-data/dashboard/monthly-report', verifyToken, async (req, res) => {

@@ -502,6 +502,33 @@ function formatDailyReportData(rows, valueKey) {
 }
 
 
+/**
+ * 將歷史資料轉換為依時間升冪排列的測站資料表。
+ * @param {Array} rows - 原始歷史資料
+ * @param {Array} models - 要輸出的測項設定清單
+ * @param {boolean} includeFlags - 是否附加測項的 Flag 欄位
+ * @returns {Array<Object>} 含 Date_Time 和各測項欄位的資料列
+ */
+function formatTableData(rows, models, includeFlags = false) {
+  return rows
+    .map(sourceRow => {
+      const row = { Date_Time: sourceRow.Date_Time ?? null };
+
+      for (const { name, value } of models) {
+        row[name] = formatTruncateDecimal(sourceRow[value], 1, true);
+
+        if (includeFlags) {
+          const channel = value.slice(5);
+          const modelName = value.startsWith('Count') ? name.slice(0, -6) : name;
+          row[`${modelName} Flag`] = sourceRow[`Status${channel}`] ?? null;
+        }
+      }
+
+      return row;
+    })
+    .sort((a, b) => new Date(a.Date_Time) - new Date(b.Date_Time));
+}
+
 module.exports = {
   formatLineData,
   parseBoxplotOptions,
@@ -510,4 +537,5 @@ module.exports = {
   formatWindRoseData,
   formatWindVectorData,
   formatDailyReportData,
+  formatTableData,
 };
