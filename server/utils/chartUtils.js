@@ -466,11 +466,48 @@ const formatWindVectorData = (rows, models) => {
 
 
 
+/**
+ * 將歷史資料依 UTC 日期及小時彙整為日報資料。
+ * @param {Array} rows - 含 Date_Time 與測項數值的原始歷史資料
+ * @param {string} valueKey - 要彙整的測項欄位名稱
+ * @returns {Array<Object>} 依日期升冪排列的日報，每筆含 Date_Time 與 00:00～23:00 欄位，未填入數值的欄位為 null
+ */
+function formatDailyReportData(rows, valueKey) {
+  const hours = Array.from({ length: 24 }, (_, index) =>
+    `${String(index).padStart(2, '0')}:00`
+  );
+  const emptyHours = Object.fromEntries(hours.map(hour => [hour, null]));
+  const days = new Map();
+
+  for (const row of rows) {
+    if (row.Date_Time == null) continue;
+
+    const date = new Date(row.Date_Time);
+    if (Number.isNaN(date.getTime())) continue;
+
+    const timestamp = date.toISOString();
+    const day = timestamp.slice(0, 10);
+    const hour = `${timestamp.slice(11, 13)}:00`;
+
+    if (!days.has(day)) {
+      days.set(day, { Date_Time: timestamp, ...emptyHours });
+    }
+
+    days.get(day)[hour] = formatTruncateDecimal(row[valueKey], 1, true);
+  }
+
+  return [...days.entries()]
+    .sort(([firstDay], [secondDay]) => firstDay.localeCompare(secondDay))
+    .map(([, report]) => report);
+}
+
+
 module.exports = {
   formatLineData,
   parseBoxplotOptions,
   formatBoxplotData,
   formatHeatmapData,
   formatWindRoseData,
-  formatWindVectorData
+  formatWindVectorData,
+  formatDailyReportData,
 };

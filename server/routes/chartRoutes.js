@@ -4,7 +4,6 @@ const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
 const { 
-  datePad2,
   getDatePart,
   getHourKey,
   formatToHourISO,
@@ -13,10 +12,12 @@ const {
 } = require('../utils/dateUtils');
 const {
   formatChemicalFormula,
-  formatTruncateDecimal, 
+  formatTruncateDecimal,
+  formatDate 
 } = require('../utils/commonUtils');
 const {
-  formatLineData, 
+  formatLineData,
+  formatDailyReportData,
   parseBoxplotOptions,
   formatBoxplotData,
   formatHeatmapData,
@@ -441,7 +442,7 @@ router.post('/stations/dashboard/realtime', verifyToken, async (req, res) => {
  *                           Value1: 12.567
  *                           Value2: 8.345
  *       400:
- *         description: 請求參數錯誤
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
  *       401:
  *         description: 身份驗證錯誤
  *       403:
@@ -450,9 +451,17 @@ router.post('/stations/dashboard/realtime', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
-  const { PJID, STID } = req.params;
-  const { type, startDateTime, endDateTime } = req.query;
-  const { role, ID } = req.user;
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { type, startDateTime, endDateTime } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
   
   if (![PJID, STID, type, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -461,17 +470,37 @@ router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
       success: false,
       message: 'Bad request',
     });
+  };
+
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = type.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+    if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
   }
 
   try {
       const result = await getStationChartData({
-        PJID,
-        STID,
-        ID,
-        role,
-        type,
-        startDateTime,
-        endDateTime,
+        PJID: trimmedPjid,
+        STID: trimmedStid,
+        ID: userId,
+        role: userRole,
+        type: trimmedType,
+        startDateTime: formattedStart,
+        endDateTime: formattedEnd,
       });
 
       if (!result) {
@@ -495,7 +524,7 @@ router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
         data: { models, line, history }
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -658,9 +687,17 @@ router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
-  const { role, ID } = req.user;
-  const { PJID, STID } = req.params;
-  const { type, startDateTime, endDateTime, timeGroup, lower, upper } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { type, startDateTime, endDateTime, timeGroup, lower, upper } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![PJID, STID, type, startDateTime, endDateTime, timeGroup, lower, upper].every(
     value => typeof value === 'string' && value.trim()
@@ -671,10 +708,33 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
     });
   };
 
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = type.trim();
+  const trimmedTimeGroup = timeGroup.trim();
+  const trimmedLower = lower.trim();
+  const trimmedUpper = upper.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
+
   const boxplotOptions = parseBoxplotOptions({
-    timeGroup,
-    lower,
-    upper,
+    timeGroup: trimmedTimeGroup,
+    lower: trimmedLower,
+    upper: trimmedUpper,
   });
 
   if (!boxplotOptions) {
@@ -686,13 +746,13 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
 
   try {
     const result = await getStationChartData({
-      PJID,
-      STID,
-      ID,
-      role,
-      type,
-      startDateTime,
-      endDateTime,
+      PJID: trimmedPjid,
+      STID: trimmedStid,
+      ID: userId,
+      role: userRole,
+      type: trimmedType,
+      startDateTime: formattedStart,
+      endDateTime: formattedEnd,
     });
 
     if (!result) {
@@ -715,7 +775,7 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
       data: { models, boxplots },
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -842,9 +902,17 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
-  const { role, ID } = req.user;
-  const { PJID, STID } = req.params;
-  const { startDateTime, endDateTime, type } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, type } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![PJID, STID, type, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -855,15 +923,35 @@ router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
     });
   };
 
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = type.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
   try {
       const result = await getStationChartData({
-        PJID,
-        STID,
-        ID,
-        role,
-        type,
-        startDateTime,
-        endDateTime,
+        PJID: trimmedPjid,
+        STID: trimmedStid,
+        ID: userId,
+        role: userRole,
+        type: trimmedType,
+        startDateTime: formattedStart,
+        endDateTime: formattedEnd,
       });
 
       if (!result) {
@@ -885,7 +973,7 @@ router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
         data: { models, heatmaps } 
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1018,9 +1106,17 @@ router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => {
-  const { role, ID } = req.user;
-  const { PJID, STID } = req.params;
-  const { startDateTime, endDateTime, type } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, type } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![PJID, STID, type, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -1031,15 +1127,35 @@ router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => 
     });
   };
 
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = type.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
   try {
       const result = await getStationChartData({
-        PJID,
-        STID,
-        ID,
-        role,
-        type,
-        startDateTime,
-        endDateTime,
+        PJID: trimmedPjid,
+        STID: trimmedStid,
+        ID: userId,
+        role: userRole,
+        type: trimmedType,
+        startDateTime: formattedStart,
+        endDateTime: formattedEnd,
       });
 
       if (!result) {
@@ -1061,7 +1177,7 @@ router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => 
         data: { models, wind },
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1178,9 +1294,17 @@ router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => 
  *         description: 伺服器錯誤
  */
 router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) => {
-  const { role, ID } = req.user;
-  const { PJID, STID } = req.params;
-  const { startDateTime, endDateTime, type } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, type } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![PJID, STID, type, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -1191,15 +1315,35 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
     });
   };
 
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = type.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
+
   try {
       const result = await getStationChartData({
-        PJID,
-        STID,
-        ID,
-        role,
-        type,
-        startDateTime,
-        endDateTime,
+        PJID: trimmedPjid,
+        STID: trimmedStid,
+        ID: userId,
+        role: userRole,
+        type: trimmedType,
+        startDateTime: formattedStart,
+        endDateTime: formattedEnd,
       });
 
       if (!result) {
@@ -1221,7 +1365,7 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
         data: { models, wind },
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1231,110 +1375,198 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
 });
 
 
-// 測站日報表
-router.post('/stations/dashboard/daily-report', verifyToken, async (req, res) => {
-  const { role } = req.user;
+/**
+ * @swagger
+ * /aiot/analytics/{PJID}/{STID}/daily-report:
+ *   get:
+ *     tags:
+ *       - Chart
+ *     summary: 查詢測站監測日報
+ *     description: 根據指定的專案、測站、測項及時間區間，查詢整點監測日報。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "200209"
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "3100075"
+ *       - in: query
+ *         name: startDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 00:00"
+ *       - in: query
+ *         name: endDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 23:59"
+ *       - in: query
+ *         name: modelType
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測項名稱
+ *         example: "PM2.5"
+ *     responses:
+ *       200:
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   description: 依 UTC 日期升冪排列的日報。查無歷史資料時回傳空陣列。
+ *                   items:
+ *                     type: object
+ *                     description: 每筆包含 Date_Time 與 00:00～23:00 共 24 個小時欄位。未填入數值的小時為 null。
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                         format: date-time
+ *                         description: 當天第一筆讀取到的資料時間（UTC）
+ *                         example: "2026-11-23T00:00:00.000Z"
+ *                     additionalProperties:
+ *                       type: string
+ *                       nullable: true
+ *                       description: 小時欄位的測項值，數值以無條件捨去至小數第一位的字串表示。
+ *                   example:
+ *                     - Date_Time: "2026-11-23T00:00:00.000Z"
+ *                       "00:00": "12.5"
+ *                       "01:00": "13.2"
+ *                       "02:00": null
+ *                       "03:00": null
+ *                       "04:00": null
+ *                       "05:00": null
+ *                       "06:00": null
+ *                       "07:00": null
+ *                       "08:00": null
+ *                       "09:00": null
+ *                       "10:00": null
+ *                       "11:00": null
+ *                       "12:00": null
+ *                       "13:00": null
+ *                       "14:00": null
+ *                       "15:00": null
+ *                       "16:00": null
+ *                       "17:00": null
+ *                       "18:00": null
+ *                       "19:00": null
+ *                       "20:00": null
+ *                       "21:00": null
+ *                       "22:00": null
+ *                       "23:00": null
+ *       400:
+ *         description: 請求參數錯誤
+ *       401:
+ *         description: 身份驗證錯誤
+ *       403:
+ *         description: 沒有查詢該測站日報的權限
+ *       500:
+ *         description: 伺服器錯誤
+ */
+router.get('/analytics/:PJID/:STID/daily-report', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, modelType } = req.query ?? {};
 
-  if (!role) {
-    return res.status(401).json({ success: false, message: 'Role is missing.' });
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (![PJID, STID, startDateTime, endDateTime, modelType].every(
+      value => typeof value === 'string' && value.trim()
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedType = modelType.trim();
+  const rawStart = startDateTime.trim();
+  const rawEnd = endDateTime.trim();
+
+  const formattedStart = formatDate(rawStart, 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(rawEnd, 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
   }
 
-  const validation = validateDashboardReportRequest(req.body, {
-    source: 'station',
-    reportType: 'daily',
-  });
-
-  if (!validation.ok) {
-    return res.status(validation.status).json(validation.response);
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
   }
-  
-  const { PJID, STID, startDateTime, endDateTime, timeType, modelType } = validation.value;
 
   try {
-    const aiotDb = await getConnection('AIOT');
+    const result = await getStationChartData({
+      PJID: trimmedPjid,
+      STID: trimmedStid,
+      ID: userId,
+      role: userRole,
+      type: 'T60',
+      startDateTime: formattedStart,
+      endDateTime: formattedEnd,
+    });
 
-    const query = `
-      SELECT TOP (1)
-        B.[ParName1],B.[ParName2],B.[ParName3],B.[ParName4],B.[ParName5],B.[ParName6],B.[ParName7],B.[ParName8]
-      FROM [AIOT].[dbo].[ctrlStation] A
-      INNER JOIN [AIOT].[dbo].[cfgModel] B
-        ON A.[Model] = B.[Model]
-      WHERE A.[ProjID] = @PJID
-        AND A.[STID] = @STID;
-    `;
-
-    const result = await aiotDb
-      .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('STID', sql.VarChar, STID)
-      .query(query);
-
-    if (!result.recordset.length) {
-      return res.status(404).json({ success: false, message: 'Station/Model not found.' });
+    if (!result) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
     }
 
-    const baseModelType = formatChemicalFormula(modelType, "normal").split(/[\s()\-]/)[0];
-    let targetIndex = 0;
+    const { models, rows } = result;
 
-    for (let index = 1; index <= 8; index += 1) {
-      const parameterName = String(result.recordset[0][`ParName${index}`] || '');
-      if (parameterName === baseModelType) {
-        targetIndex = index;
-        break;
-      }
-    }
+    const modelName = formatChemicalFormula(trimmedType, 'subscript');
+    const model = models.find(({ name }) => name.trim() === modelName);
 
-    const query2 = `EXEC dbo.GetData @STID = @STID, @PROJID = @PJID, @FDATE = @startDateTime, @TDATE = @endDateTime, @TYPE = @timeType;`;
-
-    const result2 = await aiotDb
-      .request()
-      .input('STID', sql.VarChar, STID)
-      .input('PJID', sql.VarChar, PJID)
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
-      .input('timeType', sql.VarChar, timeType)
-      .query(query2);
-
-    const rows = result2.recordset;
-    const grouped = {};
+    const report = formatDailyReportData(
+      rows, 
+      model.value
+    );
     
-    const isCountType = /(?:\s+Count|\(Count\))/i.test(modelType);
-    const countKey = `Count${targetIndex}`;
-    const valueKey = `Value${targetIndex}`;
-
-    rows.forEach((row) => {
-      const dateObj = new Date(row.Date_Time);
-
-      const dateString = dateObj.toISOString().split('T')[0];
-      const hourString = `${datePad2(dateObj.getUTCHours())}:${datePad2(dateObj.getUTCMinutes())}`;
-      const rawValue = isCountType ? row[countKey] : row[valueKey];
-
-      if (!grouped[dateString]) {
-        grouped[dateString] = {
-          Date_Time: dateObj.toISOString(),
-        };
-      }
-
-      grouped[dateString][hourString] = formatTruncateDecimal(rawValue, 1, true);
+    return res.status(200).json({
+      success: true,
+      data: report,
     });
-
-    const report = Object.values(grouped).sort((a, b) => {
-      return new Date(a.Date_Time) - new Date(b.Date_Time);
-    });
-
-    return res.status(200).json(createDashboardReportResponse(report, {
-      source: 'station',
-      reportType: 'daily',
-      filters: validation.value,
-    }));
-
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
@@ -1741,8 +1973,16 @@ router.post('/open-data/dashboard/realtime', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { startDateTime, endDateTime } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![STID, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -1751,7 +1991,25 @@ router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
       success: false,
       message: 'Bad request',
     });
-  }
+  };
+
+  const trimmedStid = STID.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -1763,9 +2021,9 @@ router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
         ORDER BY Date_Time ASC
       `
       const result = await aiotDb.request()
-        .input('STID', sql.VarChar, STID)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
+        .input('STID', sql.VarChar, trimmedStid)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
         .query(query);
 
       const { line, rows: history } = formatLineData(
@@ -1779,7 +2037,7 @@ router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
         data: { models, line, history },
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -1926,8 +2184,16 @@ router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { startDateTime, endDateTime, timeGroup, lower, upper } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime, timeGroup, lower, upper } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![STID, startDateTime, endDateTime, timeGroup, lower, upper].every(
     value => typeof value === 'string' && value.trim()
@@ -1938,10 +2204,31 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
     });
   };
 
+  const trimmedStid = STID.trim();
+  const trimmedTimeGroup = timeGroup.trim();
+  const trimmedLower = lower.trim();
+  const trimmedUpper = upper.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
+
   const boxplotOptions = parseBoxplotOptions({
-    timeGroup,
-    lower,
-    upper,
+    timeGroup: trimmedTimeGroup,
+    lower: trimmedLower,
+    upper: trimmedUpper,
   });
 
   if (!boxplotOptions) {
@@ -1949,7 +2236,7 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
       success: false,
       message: 'Bad request',
     });
-  }
+  };
 
   try {
     const aiotDb = await getConnection('AIOT');
@@ -1961,9 +2248,9 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
         ORDER BY Date_Time ASC
       `
       const result = await aiotDb.request()
-        .input('STID', sql.VarChar, STID)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
+        .input('STID', sql.VarChar, trimmedStid)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
         .query(query);
 
       const { boxplots } = formatBoxplotData(
@@ -1977,7 +2264,7 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
         data: { models, boxplots },
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -2088,8 +2375,16 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { startDateTime, endDateTime } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![STID, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -2097,6 +2392,24 @@ router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
     return res.status(400).json({
       success: false,
       message: 'Bad request',
+    });
+  };
+
+  const trimmedStid = STID.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
     });
   };
 
@@ -2110,9 +2423,9 @@ router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
         ORDER BY Date_Time ASC
       `
       const result = await aiotDb.request()
-        .input('STID', sql.VarChar, STID)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
+        .input('STID', sql.VarChar, trimmedStid)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
         .query(query);
       
       const heatmaps = formatHeatmapData(
@@ -2125,7 +2438,7 @@ router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
         data: { models, heatmaps } 
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -2242,8 +2555,16 @@ router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { startDateTime, endDateTime } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![STID, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -2254,6 +2575,24 @@ router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
     });
   };
 
+  const trimmedStid = STID.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
   try {
     const aiotDb = await getConnection('AIOT');
       const models = EPA_MODELS;
@@ -2263,9 +2602,9 @@ router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
         ORDER BY Date_Time ASC
       `
       const result = await aiotDb.request()
-        .input('STID', sql.VarChar, STID)
-        .input('startDateTime', sql.VarChar, startDateTime)
-        .input('endDateTime', sql.VarChar, endDateTime)
+        .input('STID', sql.VarChar, trimmedStid)
+        .input('startDateTime', sql.VarChar, formattedStart)
+        .input('endDateTime', sql.VarChar, formattedEnd)
         .query(query);
 
       const wind = formatWindRoseData(
@@ -2278,7 +2617,7 @@ router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
         data: { models, wind },
       });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -2379,8 +2718,16 @@ router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
  *         description: 伺服器錯誤
  */
 router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { startDateTime, endDateTime } = req.query;
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
 
   if (![STID, startDateTime, endDateTime].every(
     value => typeof value === 'string' && value.trim()
@@ -2390,6 +2737,25 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
       message: 'Bad request',
     });
   };
+
+  const trimmedStid = STID.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  };
+
   try {
     const aiotDb = await getConnection('AIOT');
     const models = EPA_MODELS;
@@ -2399,9 +2765,9 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
       ORDER BY Date_Time ASC
     `
     const result = await aiotDb.request()
-      .input('STID', sql.VarChar, STID)
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
+      .input('STID', sql.VarChar, trimmedStid)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
       .query(query);
 
     const wind = formatWindVectorData(
@@ -2415,6 +2781,193 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
     });
   } catch (error) {
     console.error(`${req.method} ${req.originalUrl} error:`, error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
+
+
+/**
+ * @swagger
+ * /aiot/epa/analytics/{STID}/daily-report:
+ *   get:
+ *     tags:
+ *       - Chart
+ *     summary: 查詢 EPA 測站監測日報
+ *     description: 根據指定的 EPA 測站、測項及時間區間，查詢整點監測日報。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "1"
+ *       - in: query
+ *         name: startDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 00:00"
+ *       - in: query
+ *         name: endDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         example: "2026-11-23 23:59"
+ *       - in: query
+ *         name: modelType
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測項名稱或代碼
+ *         example: "PM25"
+ *     responses:
+ *       200:
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   description: 依 UTC 日期升冪排列的日報。查無歷史資料時回傳空陣列。
+ *                   items:
+ *                     type: object
+ *                     description: 每筆包含 Date_Time 與 00:00～23:00 共 24 個小時欄位。未填入數值的小時為 null。
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                         format: date-time
+ *                         description: 當天第一筆讀取到的資料時間（UTC）
+ *                         example: "2026-11-23T00:00:00.000Z"
+ *                     additionalProperties:
+ *                       type: string
+ *                       nullable: true
+ *                       description: 小時欄位的測項值，數值以無條件捨去至小數第一位的字串表示。
+ *                   example:
+ *                     - Date_Time: "2026-11-23T00:00:00.000Z"
+ *                       "00:00": "12.5"
+ *                       "01:00": "13.2"
+ *                       "02:00": null
+ *                       "03:00": null
+ *                       "04:00": null
+ *                       "05:00": null
+ *                       "06:00": null
+ *                       "07:00": null
+ *                       "08:00": null
+ *                       "09:00": null
+ *                       "10:00": null
+ *                       "11:00": null
+ *                       "12:00": null
+ *                       "13:00": null
+ *                       "14:00": null
+ *                       "15:00": null
+ *                       "16:00": null
+ *                       "17:00": null
+ *                       "18:00": null
+ *                       "19:00": null
+ *                       "20:00": null
+ *                       "21:00": null
+ *                       "22:00": null
+ *                       "23:00": null
+ *       400:
+ *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
+ *       401:
+ *         description: 身份驗證錯誤
+ *       500:
+ *         description: 伺服器錯誤
+ */
+router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
+  const { startDateTime, endDateTime, modelType } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (![STID, startDateTime, endDateTime, modelType].every(
+    value => typeof value === 'string' && value.trim()
+  )) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedStid = STID.trim();
+  const modelKey = modelType.trim();
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
+  const model = EPA_MODELS.find(({ name }) => name === modelKey);
+
+  if (!model || !/^[a-zA-Z0-9_]+$/.test(model.value)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (!model) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+    const query = `
+      SELECT [Date_Time], [${model.value}]
+      FROM [OPENDATA].[dbo].[dTAQMNT60]
+      WHERE [STID] = @STID AND [Date_Time] BETWEEN @startDateTime AND @endDateTime
+      ORDER BY [Date_Time] ASC
+    `;
+
+    const result = await aiotDb.request()
+      .input('STID', sql.VarChar, trimmedStid)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
+      .query(query);
+
+    const report = formatDailyReportData(result.recordset, model.value);
+
+    return res.status(200).json({
+      success: true,
+      data: report,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
     return res.status(500).json({
       success: false,
@@ -2600,153 +3153,6 @@ router.post('/open-data/dashboard/table', verifyToken, async (req, res) => {
     }
   }
 );
-
-
-router.post('/open-data/dashboard/daily-report', verifyToken, async (req, res) => {
-  const validation = validateDashboardReportRequest(req.body, {
-    source: 'epa',
-    reportType: 'daily',
-  });
-  if (!validation.ok) {
-    return res.status(validation.status).json(validation.response);
-  }
-  const { STID, startDateTime, endDateTime, modelType } = validation.value;
-
-  try {
-    const aiotDb = await getConnection('AIOT');
-    const models = EPA_MODELS;
-
-    const requestedName = String(modelType).split(/\s|\(/)[0];
-
-    const matchedModel = models.find(model =>
-      model.value === modelType ||
-      model.name === modelType ||
-      model.label === modelType ||
-      model.name === requestedName ||
-      model.value === requestedName
-    );
-
-    if (!matchedModel) {
-      return res.status(400).json({
-        success: false,
-        message: '無效的 modelType。',
-      });
-    }
-
-    const column = matchedModel.value;
-
-    const sqlStartDateTime = formatToSqlDateTime(startDateTime);
-    const sqlEndDateTime = formatToSqlDateTime(endDateTime);
-
-    const query = `
-      ;WITH DateRange AS (
-        SELECT CAST(@startDateTime AS DATE) AS ReportDate
-
-        UNION ALL
-
-        SELECT DATEADD(DAY, 1, ReportDate)
-        FROM DateRange
-        WHERE ReportDate < CAST(@endDateTime AS DATE)
-      ),
-
-      RankedData AS (
-        SELECT
-          CAST([Date_Time] AS DATE) AS ReportDate,
-          DATEPART(HOUR, [Date_Time]) AS ReportHour,
-          TRY_CAST([${column}] AS FLOAT) AS Value,
-          ROW_NUMBER() OVER (
-            PARTITION BY
-              CAST([Date_Time] AS DATE),
-              DATEPART(HOUR, [Date_Time])
-            ORDER BY [Date_Time] DESC
-          ) AS rn
-        FROM [OPENDATA].[dbo].[dTAQMNT60]
-        WHERE
-          [STID] = @STID
-          AND [Date_Time] BETWEEN @startDateTime AND @endDateTime
-      )
-
-      SELECT
-        CONVERT(VARCHAR(10), D.ReportDate, 23) AS [Date_Time],
-
-        MAX(CASE WHEN R.ReportHour = 0  AND R.rn = 1 THEN R.Value END) AS [00:00],
-        MAX(CASE WHEN R.ReportHour = 1  AND R.rn = 1 THEN R.Value END) AS [01:00],
-        MAX(CASE WHEN R.ReportHour = 2  AND R.rn = 1 THEN R.Value END) AS [02:00],
-        MAX(CASE WHEN R.ReportHour = 3  AND R.rn = 1 THEN R.Value END) AS [03:00],
-        MAX(CASE WHEN R.ReportHour = 4  AND R.rn = 1 THEN R.Value END) AS [04:00],
-        MAX(CASE WHEN R.ReportHour = 5  AND R.rn = 1 THEN R.Value END) AS [05:00],
-        MAX(CASE WHEN R.ReportHour = 6  AND R.rn = 1 THEN R.Value END) AS [06:00],
-        MAX(CASE WHEN R.ReportHour = 7  AND R.rn = 1 THEN R.Value END) AS [07:00],
-        MAX(CASE WHEN R.ReportHour = 8  AND R.rn = 1 THEN R.Value END) AS [08:00],
-        MAX(CASE WHEN R.ReportHour = 9  AND R.rn = 1 THEN R.Value END) AS [09:00],
-        MAX(CASE WHEN R.ReportHour = 10 AND R.rn = 1 THEN R.Value END) AS [10:00],
-        MAX(CASE WHEN R.ReportHour = 11 AND R.rn = 1 THEN R.Value END) AS [11:00],
-        MAX(CASE WHEN R.ReportHour = 12 AND R.rn = 1 THEN R.Value END) AS [12:00],
-        MAX(CASE WHEN R.ReportHour = 13 AND R.rn = 1 THEN R.Value END) AS [13:00],
-        MAX(CASE WHEN R.ReportHour = 14 AND R.rn = 1 THEN R.Value END) AS [14:00],
-        MAX(CASE WHEN R.ReportHour = 15 AND R.rn = 1 THEN R.Value END) AS [15:00],
-        MAX(CASE WHEN R.ReportHour = 16 AND R.rn = 1 THEN R.Value END) AS [16:00],
-        MAX(CASE WHEN R.ReportHour = 17 AND R.rn = 1 THEN R.Value END) AS [17:00],
-        MAX(CASE WHEN R.ReportHour = 18 AND R.rn = 1 THEN R.Value END) AS [18:00],
-        MAX(CASE WHEN R.ReportHour = 19 AND R.rn = 1 THEN R.Value END) AS [19:00],
-        MAX(CASE WHEN R.ReportHour = 20 AND R.rn = 1 THEN R.Value END) AS [20:00],
-        MAX(CASE WHEN R.ReportHour = 21 AND R.rn = 1 THEN R.Value END) AS [21:00],
-        MAX(CASE WHEN R.ReportHour = 22 AND R.rn = 1 THEN R.Value END) AS [22:00],
-        MAX(CASE WHEN R.ReportHour = 23 AND R.rn = 1 THEN R.Value END) AS [23:00]
-
-      FROM DateRange D
-
-      LEFT JOIN RankedData R
-        ON D.ReportDate = R.ReportDate
-        AND R.rn = 1
-
-      GROUP BY D.ReportDate
-      ORDER BY D.ReportDate ASC
-
-      OPTION (MAXRECURSION 0);
-    `;
-
-    const result = await aiotDb
-      .request()
-      .input('STID', sql.VarChar, STID)
-      .input('startDateTime', sql.VarChar, sqlStartDateTime)
-      .input('endDateTime', sql.VarChar, sqlEndDateTime)
-      .query(query);
-
-    const fillMissingDailyHourlyData = (rows) => {
-      return rows.map((row) => {
-        const datePart = String(row.Date_Time).slice(0, 10);
-
-        const dailyRow = {
-          Date_Time: formatToDayISO(datePart),
-        };
-
-        for (let hour = 0; hour < 24; hour++) {
-          const hourKey = `${String(hour).padStart(2, '0')}:00`;
-          dailyRow[hourKey] = row[hourKey] ?? null;
-        }
-
-        return dailyRow;
-      });
-    };
-
-    const data = fillMissingDailyHourlyData(result.recordset || []);
-
-    return res.status(200).json(createDashboardReportResponse(data, {
-      source: 'epa',
-      reportType: 'daily',
-      filters: validation.value,
-    }));
-
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-    });
-  }
-});
 
 
 router.post('/open-data/dashboard/monthly-report', verifyToken, async (req, res) => {
