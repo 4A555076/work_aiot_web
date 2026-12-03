@@ -62,8 +62,11 @@ export const getStationDashboardDailyReport = async ({ PJID, STID, ...params }) 
   return response.data.data;
 };
 
-export const getStationDashboardMonthlyReport = async (params) => {
-  const response = await api.post('/stations/dashboard/monthly-report', params);
+export const getStationDashboardMonthlyReport = async ({ PJID, STID, ...params }) => {
+  const response = await api.get(`/analytics/${PJID}/${STID}/monthly-report`, {
+    params: params,
+  });
+
   return response.data.data;
 };
 
@@ -128,7 +131,10 @@ export const getEpaDashboardTable = async ({ STID, ...params }) => {
   return response.data.data;
 };
 
-export const getEpaDashboardMonthlyReport = async (params) => {
-  const response = await api.post('/open-data/dashboard/monthly-report', params);
+export const getEpaDashboardMonthlyReport = async ({ STID, ...params }) => {
+  const response = await api.get(`/epa/analytics/${STID}/monthly-report`, {
+    params: params,
+  });
+  
   return response.data.data;
 };

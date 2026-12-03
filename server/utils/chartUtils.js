@@ -12,7 +12,7 @@ const { SPEED_MAP } = require('../constants');
  * @param {number} decimalPlaces - 小數位數，預設 1
  * @returns {{ line: Object, rows: Array }} 折線圖與歷史資料
  */
-function formatLineData(data, models, decimalPlaces = 1) {
+function formatLineChartData(data, models, decimalPlaces = 1) {
 
   const rows = data.sort(
     (a, b) => new Date(a.Date_Time) - new Date(b.Date_Time)
@@ -52,7 +52,7 @@ function formatLineData(data, models, decimalPlaces = 1) {
  * @param {number|string} box.upper - 上百分位數，預設 75
  * @returns {{ timeGroup: string, lowerRatio: number, upperRatio: number }|null} 盒鬚圖設定，驗證失敗回傳 null
  */
-const parseBoxplotOptions = ({ timeGroup = 'day', lower = 25, upper = 75 } = {}) => {
+const parseBoxplotChartOptions = ({ timeGroup = 'day', lower = 25, upper = 75 } = {}) => {
   if (
     !['hour', 'day', 'week', 'month'].includes(timeGroup) ||
     [lower, upper].some((v) => v === null || String(v).trim() === '') ||
@@ -85,7 +85,7 @@ const parseBoxplotOptions = ({ timeGroup = 'day', lower = 25, upper = 75 } = {})
  * @param {number} options.upperRatio - 上百分位比例
  * @returns {{ boxplots: Object }} 盒鬚圖資料
  */
-const formatBoxplotData = (data, models, { timeGroup, lowerRatio, upperRatio }) => {
+const formatBoxplotChartData = (data, models, { timeGroup, lowerRatio, upperRatio }) => {
 
   const getGroupKey = (date) => {
     if (timeGroup === 'hour') {
@@ -216,7 +216,7 @@ const formatBoxplotData = (data, models, { timeGroup, lowerRatio, upperRatio }) 
  * @param {number} decimalPlaces - 小數位數，預設 1
  * @returns {Object} 各測項的熱力圖資料，包含日期清單及每小時平均值
  */
-const formatHeatmapData = (rows, models, decimalPlaces = 1) => {
+const formatHeatmapChartData = (rows, models, decimalPlaces = 1) => {
 
   const datedRows = rows
     .map((row) => ({
@@ -325,7 +325,7 @@ const findWindModels = (models) => {
  * @param {Array} models - 測項設定清單
  * @returns {{ rose: Array, distribution: Array, total: number }|null} 風瑰圖資料
  */
-const formatWindRoseData = (rows, models) => {
+const formatWindRoseChartData = (rows, models) => {
   const { directionModel, speedModel } = findWindModels(models);
   if (!directionModel || !speedModel) return null;
 
@@ -415,7 +415,7 @@ const formatWindRoseData = (rows, models) => {
  * @param {Array} models - 測項設定清單
  * @returns {{ points: Array }|null} 風向風速向量資料
  */
-const formatWindVectorData = (rows, models) => {
+const formatWindVectorChartData = (rows, models) => {
   const { directionModel, speedModel } = findWindModels(models);
   if (!directionModel || !speedModel) return null;
 
@@ -509,7 +509,7 @@ function formatDailyReportData(rows, valueKey) {
  * @param {boolean} includeFlags - 是否附加測項的 Flag 欄位
  * @returns {Array<Object>} 含 Date_Time 和各測項欄位的資料列
  */
-function formatTableData(rows, models, includeFlags = false) {
+function formatTableReportData(rows, models, includeFlags = false) {
   return rows
     .map(sourceRow => {
       const row = { Date_Time: sourceRow.Date_Time ?? null };
@@ -529,13 +529,73 @@ function formatTableData(rows, models, includeFlags = false) {
     .sort((a, b) => new Date(a.Date_Time) - new Date(b.Date_Time));
 }
 
+/**
+ * 將歷史資料依日計算平均值，並補齊查詢期間內缺漏的日期。
+ * @param {Array} rows - 原始歷史資料
+ * @param {Array<{value: string, name: string}>} models - 測項來源欄位及輸出名稱
+ * @param {string} startDateTime - 查詢開始時間
+ * @param {string} endDateTime - 查詢結束時間
+ * @returns {Array<Object>} 依日期排序的月報資料，缺值為 null
+ */
+function formatMonthlyReportData(rows, models, startDateTime, endDateTime) {
+  const days = new Map();
+
+  for (const row of rows) {
+    const day = formatDate(row.Date_Time);
+    if (!day) continue;
+
+    if (!days.has(day)) {
+      days.set(day, {});
+    }
+
+    const totals = days.get(day);
+
+    for (const { value: column } of models) {
+      const rawValue = row[column];
+      if (rawValue == null || String(rawValue).trim() === '') continue;
+
+      const value = Number(rawValue);
+      if (!Number.isFinite(value)) continue;
+
+      const total = totals[column] ??= { sum: 0, count: 0 };
+      total.sum += value;
+      total.count += 1;
+    }
+  }
+
+  const startDay = formatDate(startDateTime, 'yyyy-MM-dd', false);
+  const endDay = formatDate(endDateTime, 'yyyy-MM-dd', false);
+  const current = new Date(`${startDay}T00:00:00.000Z`);
+  const end = new Date(`${endDay}T00:00:00.000Z`);
+  const report = [];
+
+  while (current <= end) {
+    const Date_Time = current.toISOString();
+    const totals = days.get(Date_Time.slice(0, 10));
+    const row = { Date_Time };
+
+    for (const { value, name } of models) {
+      const total = totals?.[value];
+      row[name] = total
+        ? formatTruncateDecimal(total.sum / total.count, 1, true)
+        : null;
+    }
+
+    report.push(row);
+    current.setUTCDate(current.getUTCDate() + 1);
+  }
+
+  return report;
+}
+
 module.exports = {
-  formatLineData,
-  parseBoxplotOptions,
-  formatBoxplotData,
-  formatHeatmapData,
-  formatWindRoseData,
-  formatWindVectorData,
+  formatLineChartData,
+  parseBoxplotChartOptions,
+  formatBoxplotChartData,
+  formatHeatmapChartData,
+  formatWindRoseChartData,
+  formatWindVectorChartData,
   formatDailyReportData,
-  formatTableData,
+  formatMonthlyReportData,
+  formatTableReportData,
 };
