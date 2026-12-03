@@ -85,7 +85,7 @@ IIS 透過 [web.config](web.config) 將請求交給 iisnode 執行 `index.js`。
 
 ### 圖表與報表
 
-- 歷史圖表及報表的自有測站路徑使用 `/analytics/:PJID/:STID/...`，公開測站使用 `/epa/analytics/:STID/...`。即時看板仍使用 `/stations/dashboard/realtime` 和 `/open-data/dashboard/realtime`。對外 API 與 Swagger 路徑均包含 `/aiot`。
+- 即時看板、歷史圖表及報表的自有測站路徑使用 `/analytics/:PJID/:STID/...`，公開測站使用 `/epa/analytics/:STID/...`。對外 API 與 Swagger 路徑均包含 `/aiot`。
 - 路由完成驗證、權限檢查及查詢後，將資料交由 `server/utils/chartUtils.js` 中對應的圖表或報表函式處理。共用的日期、化學式及小數格式化沿用 `server/utils/commonUtils.js`。
 - EPA 測項定義由 `server/constants/index.js` 匯出的 `EPA_MODELS` 提供。公開測站月報按測項代碼、名稱或完整標籤比對。
 - 多選測項以 `const selectedModelTypes = modelTypes === undefined ? [] : [modelTypes].flat();` 接收單值或陣列，再驗證每個值的型別。GET 查詢可重複傳入同名的 `modelTypes` 參數。

@@ -55,7 +55,14 @@ const EPA_MODELS = [
   { value: 'AQI', name: 'AQI', label: '空氣品質指標 AQI', unit: '' },
 ];
 
+const TIMETYPE_MINUTES_MAP = {
+  T01: 1,
+  T05: 5,
+  T60: 60,
+};
+
 module.exports = {
+  TIMETYPE_MINUTES_MAP,
   EPA_MODELS,
   CHEMICAL_MAP,
   SPEED_MAP

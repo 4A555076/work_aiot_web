@@ -1,8 +1,8 @@
 import api from "../lib/api";
 
 
-export const getStationDashboardRealtime = async (params) => {
-  const response = await api.post('/stations/dashboard/realtime', params);
+export const getStationDashboardRealtime = async ({ PJID, STID, type }) => {
+  const response = await api.get(`/analytics/${PJID}/${STID}/realtime`, { params: { type } });
   return response.data.data;
 };
 
@@ -70,8 +70,8 @@ export const getStationDashboardMonthlyReport = async ({ PJID, STID, ...params }
   return response.data.data;
 };
 
-export const getEpaDashboardRealtime = async (params) => {
-  const response = await api.post('/open-data/dashboard/realtime', params);
+export const getEpaDashboardRealtime = async ({ STID }) => {
+  const response = await api.get(`/epa/analytics/${STID}/realtime`);
   return response.data.data;
 };
 

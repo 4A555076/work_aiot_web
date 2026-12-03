@@ -6,6 +6,27 @@ const { SPEED_MAP } = require('../constants');
 
 
 /**
+ * 格式化即時測值並保留時間及其他原始欄位。
+ * @param {Array} rows - 即時資料
+ * @param {Array} models - 可顯示的測項設定
+ * @param {boolean} includeCounts - 是否保留 Count 欄位
+ * @returns {Array<Object>} 格式化後的即時資料
+ */
+function formatRealtimeData(rows, models, includeCounts = true) {
+  const modelKeys = new Set(models.map(({ value }) => value));
+
+  return rows.map(row => Object.fromEntries(
+    Object.entries(row)
+      .filter(([key]) => includeCounts || !key.startsWith('Count'))
+      .map(([key, value]) => [
+        key,
+        modelKeys.has(key) ? formatTruncateDecimal(value, 1, false) : value,
+      ])
+  ));
+}
+
+
+/**
  * 將歷史資料轉換為折線圖資料。
  * @param {Array} data - 原始歷史資料
  * @param {Array} models - 測項設定清單
@@ -589,6 +610,7 @@ function formatMonthlyReportData(rows, models, startDateTime, endDateTime) {
 }
 
 module.exports = {
+  formatRealtimeData,
   formatLineChartData,
   parseBoxplotChartOptions,
   formatBoxplotChartData,

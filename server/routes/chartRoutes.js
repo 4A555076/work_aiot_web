@@ -3,13 +3,13 @@ const router = express.Router();
 const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
-const { EPA_MODELS } = require('../constants');
+const { EPA_MODELS, TIMETYPE_MINUTES_MAP } = require('../constants');
 const {
   formatChemicalFormula,
-  formatTruncateDecimal,
   formatDate 
 } = require('../utils/commonUtils');
 const {
+  formatRealtimeData,
   formatLineChartData,
   parseBoxplotChartOptions,
   formatBoxplotChartData,
@@ -141,144 +141,204 @@ const getStationChartData = async ({
   };
 };
 
-// Dashboard
-router.post('/stations/dashboard/realtime', verifyToken, async (req, res) => {
-  const { PJID, STID, type = 'T01' } = req.body;
-  const { role } = req.user;
+const getRealtimeDateRange = (type) => {
+  const minutes = TIMETYPE_MINUTES_MAP[type];
+  const intervalMs = minutes * 60 * 1000;
+  const end = new Date();
+  end.setMinutes(Math.floor(end.getMinutes() / minutes) * minutes, 0, 0);
+  end.setTime(end.getTime() - intervalMs);
 
-  if (!PJID || !STID) {
-    return res.status(400).json({
+  const start = new Date(end.getTime() - intervalMs * 4);
+
+  return {
+    startDateTime: formatDate(start, 'yyyy-MM-dd HH:mm', false),
+    endDateTime: formatDate(end, 'yyyy-MM-dd HH:mm', false),
+  };
+};
+
+
+/**
+ * @swagger
+ * /aiot/analytics/{PJID}/{STID}/realtime:
+ *   get:
+ *     tags: [Chart]
+ *     summary: 查詢自有測站即時資料
+ *     description: 查詢最近五個已完成的採樣時段，回傳期間內有資料的測值。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: '108023'
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: '8000316'
+ *       - in: query
+ *         name: type
+ *         required: true
+ *         schema:
+ *           type: string
+ *           enum: [T01, T05, T60]
+ *         description: 採樣間隔，分別為 1 分鐘、5 分鐘及 60 分鐘。
+ *         example: T05
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     models:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           value:
+ *                             type: string
+ *                           name:
+ *                             type: string
+ *                           label:
+ *                             type: string
+ *                           unit:
+ *                             type: string
+ *                     realtime:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         additionalProperties: true
+ *                     realtimeType:
+ *                       type: string
+ *                       enum: [T01, T05, T60]
+ *       '400':
+ *         description: 請求參數錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Bad request'
+ *       '401':
+ *         description: 身份驗證錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Unauthorized'
+ *                   enum: [Unauthorized, Token expired]
+ *       '403':
+ *         description: 沒有查詢該測站的權限
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Forbidden'
+ *       '500':
+ *         description: 伺服器錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Internal server error'
+ */
+router.get('/analytics/:PJID/:STID/realtime', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { type } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
       success: false,
-      message: 'PJID 與 STID 為必填欄位。',
+      message: 'Unauthorized',
     });
   }
 
+  if (
+    ![PJID, STID, type].every(value => typeof value === 'string' && value.trim()) ||
+    !Object.hasOwn(TIMETYPE_MINUTES_MAP, type.trim())
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  const realtimeType = type.trim();
+
   try {
-    const aiotDb = await getConnection('AIOT');
-
-    const realtimeType = ['T01', 'T05', 'T60'].includes(type) ? type : 'T01';
-
-    const query = `
-      SELECT B.*
-      FROM [AIOT].[dbo].[ctrlStation] A
-      INNER JOIN [AIOT].[dbo].[cfgModel] B
-        ON A.Model = B.Model
-      WHERE A.ProjID = @PJID
-        AND A.STID = @STID
-    `;
-    const result = await aiotDb
-      .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('STID', sql.VarChar, STID)
-      .query(query);
-
-    const modelRow = result.recordset[0] || {};
-
-    const models = Array.from( { length: 8 }, (_, offset) => offset + 1 ).flatMap((index) => {
-      const name = formatChemicalFormula(modelRow['ParName' + index], "subscript");
-
-      if (!name) return [];
-
-      const valueModel = {
-        value: 'Value' + index,
-        name,
-        label: modelRow['ParUnit' + index]
-          ? `${name} (${modelRow['ParUnit' + index]})`
-          : name,
-        unit: modelRow['ParUnit' + index] || '',
-      };
-
-      const countModel = {
-        value: 'Count' + index,
-        name: name + ' Count',
-        label: name + ' Count',
-        unit: '',
-      };
-
-      return role === 'ERP'
-        ? [valueModel, countModel]
-        : [valueModel];
+    const { startDateTime, endDateTime } = getRealtimeDateRange(realtimeType);
+    const result = await getStationChartData({
+      PJID: PJID.trim(),
+      STID: STID.trim(),
+      ID: userId,
+      role: userRole,
+      type: realtimeType,
+      startDateTime,
+      endDateTime,
     });
 
-    // 各資料類型的時間間隔
-    const intervalMs = {
-      T01: 1 * 60 * 1000,
-      T05: 5 * 60 * 1000,
-      T60: 60 * 60 * 1000,
-    }[realtimeType];
-
-    const now = new Date();
-    const endDateTime = new Date(now);
-
-    if (realtimeType === 'T01') {
-      endDateTime.setSeconds(0, 0);
-    } else if (realtimeType === 'T05') {
-      endDateTime.setMinutes( Math.floor(endDateTime.getMinutes() / 5) * 5, 0, 0 );
-    } else if (realtimeType === 'T60') {
-      endDateTime.setMinutes(0, 0, 0);
+    if (!result) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
     }
 
-    endDateTime.setTime( endDateTime.getTime() - intervalMs );
-
-    const startDateTime = new Date( endDateTime.getTime() - intervalMs * 4 );
-    const toLocalISO = (date) => new Date( date.getTime() - date.getTimezoneOffset() * 60000 ).toISOString().slice(0, -1);
-    const startStr = toLocalISO(startDateTime);
-    const endStr = toLocalISO(endDateTime);
-
-    const query2 = `
-      EXEC dbo.GetData
-        @STID = @STID,
-        @PROJID = @PJID,
-        @FDATE = @startDateTime,
-        @TDATE = @endDateTime,
-        @TYPE = @type
-    `;
-
-    const result2 = await aiotDb
-      .request()
-      .input('STID', sql.VarChar, STID)
-      .input('PJID', sql.VarChar, PJID)
-      .input('startDateTime', sql.VarChar, startStr)
-      .input('endDateTime', sql.VarChar, endStr)
-      .input('type', sql.VarChar, realtimeType)
-      .query(query2);
-
-    const realtimeRows =
-      role === 'ERP'
-        ? result2.recordset
-        : result2.recordset.map((sourceRow) =>
-            Object.fromEntries(
-              Object.entries(sourceRow).filter(
-                ([key]) => !key.startsWith('Count')
-              )
-            )
-          );
-    const modelKeys = new Set(models.map(({ value }) => value));
-    const realtime = realtimeRows.map((row) =>
-      Object.fromEntries(
-        Object.entries(row).map(([key, value]) => [
-          key,
-          modelKeys.has(key) ? formatTruncateDecimal(value, 1, false) : value,
-        ])
-      )
-    );
+    const { models, rows } = result;
+    const realtime = formatRealtimeData(rows, models, userRole === 'ERP');
 
     return res.status(200).json({
       success: true,
-      data: {
-        models,
-        realtime,
-        realtimeType,
-        isEPA: false,
-      },
+      data: { models, realtime, realtimeType },
     });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
@@ -1646,7 +1706,7 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
     ![PJID, STID, startDateTime, endDateTime, timeType, ...selectedModelTypes].every(
       (value) => typeof value === 'string' && value.trim()
     ) ||
-    !['T01', 'T05', 'T60'].includes(timeType.trim()) ||
+    !Object.hasOwn(TIMETYPE_MINUTES_MAP, timeType.trim()) ||
     (flagOnly !== undefined &&
       (typeof flagOnly !== 'string' || !['true', 'false'].includes(flagOnly.trim())))
   ) {
@@ -1958,35 +2018,129 @@ router.get('/analytics/:PJID/:STID/monthly-report', verifyToken, async (req, res
 });
 
 
-router.post('/open-data/dashboard/realtime', verifyToken, async (req, res) => {
-  const { STID } = req.body;
+/**
+ * @swagger
+ * /aiot/epa/analytics/{STID}/realtime:
+ *   get:
+ *     tags: [Chart]
+ *     summary: 查詢公開測站即時資料
+ *     description: 查詢最近五個已完成的採樣時段，回傳期間內有資料的測值。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: '1'
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     models:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         properties:
+ *                           value:
+ *                             type: string
+ *                           name:
+ *                             type: string
+ *                           label:
+ *                             type: string
+ *                           unit:
+ *                             type: string
+ *                     realtime:
+ *                       type: array
+ *                       items:
+ *                         type: object
+ *                         additionalProperties: true
+ *                     realtimeType:
+ *                       type: string
+ *                       enum: [T60]
+ *                     isEPA:
+ *                       type: boolean
+ *                       example: true
+ *       '400':
+ *         description: 請求參數錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Bad request'
+ *       '401':
+ *         description: 身份驗證錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Unauthorized'
+ *                   enum: [Unauthorized, Token expired]
+ *       '500':
+ *         description: 伺服器錯誤
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, message]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: false
+ *                 message:
+ *                   type: string
+ *                   example: 'Internal server error'
+ */
+router.get('/epa/analytics/:STID/realtime', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { STID } = req.params ?? {};
 
-  if (!STID) {
-    return res.status(400).json({
+  if (!userId) {
+    return res.status(401).json({
       success: false,
-      message: 'STID 為必填欄位。',
+      message: 'Unauthorized',
     });
   }
 
+  if (typeof STID !== 'string' || !STID.trim()) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  const realtimeType = 'T60';
+
   try {
+    const { startDateTime, endDateTime } = getRealtimeDateRange(realtimeType);
     const aiotDb = await getConnection('AIOT');
-
-
-    const intervalMs = 60 * 60 * 1000;
-    const endDateTime = new Date();
-    endDateTime.setMinutes(0, 0, 0);
-    endDateTime.setTime(endDateTime.getTime() - intervalMs);
-
-    const startDateTime = new Date(endDateTime.getTime() - intervalMs * 4);
-
-    const toLocalISO = (date) =>
-      new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-        .toISOString()
-        .slice(0, -1);
-
-    const startStr = toLocalISO(startDateTime);
-    const endStr = toLocalISO(endDateTime);
-    const query = ` 
+    const query = `
       SELECT *
       FROM [OPENDATA].[dbo].[dTAQMNT60]
       WHERE STID = @STID
@@ -1994,39 +2148,25 @@ router.post('/open-data/dashboard/realtime', verifyToken, async (req, res) => {
       ORDER BY Date_Time DESC
     `;
 
-    const rowResult = await aiotDb.request()
-      .input('STID', sql.VarChar, STID)
-      .input('startDateTime', sql.VarChar, startStr)
-      .input('endDateTime', sql.VarChar, endStr)
+    const result = await aiotDb.request()
+      .input('STID', sql.VarChar, STID.trim())
+      .input('startDateTime', sql.VarChar, startDateTime)
+      .input('endDateTime', sql.VarChar, endDateTime)
       .query(query);
 
-    const modelKeys = new Set(EPA_MODELS.map(({ value }) => value));
-    const realtime = rowResult.recordset.map((row) =>
-      Object.fromEntries(
-        Object.entries(row).map(([key, value]) => [
-          key,
-          modelKeys.has(key) ? formatTruncateDecimal(value, 1, false) : value,
-        ])
-      )
-    );
+    const models = EPA_MODELS;
+    const realtime = formatRealtimeData(result.recordset, models);
 
     return res.status(200).json({
       success: true,
-      data: {
-        models: EPA_MODELS,
-        realtime,
-        realtimeType: 'T60',
-        isEPA: true
-      },
+      data: { models, realtime, realtimeType, isEPA: true },
     });
-
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
