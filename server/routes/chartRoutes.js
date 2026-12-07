@@ -1783,7 +1783,6 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
 });
 
 
-// 測站月報表
 /**
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/monthly-report:
