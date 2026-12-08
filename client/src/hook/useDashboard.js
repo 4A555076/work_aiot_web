@@ -262,7 +262,7 @@ function useDashboardReportData() {
         STID: form.STID,
         startDateTime: dayjs(form.startTime).format("YYYY-MM-DD HH:mm"),
         endDateTime: dayjs(form.endTime).format("YYYY-MM-DD HH:mm"),
-        timeType: (isEPA(form) || reportType === "daily") ? "T60" : form.timeType,
+        type: (isEPA(form) || reportType === "daily") ? "T60" : form.timeType,
         ...(reportType === "daily"
           ? { modelType: form.modelType }
           : { modelTypes: form.modelTypes }),

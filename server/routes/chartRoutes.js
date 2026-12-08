@@ -220,67 +220,32 @@ const getRealtimeDateRange = (type) => {
  *                       type: array
  *                       items:
  *                         type: object
- *                         additionalProperties: true
+ *                         properties:
+ *                           Date_Time:
+ *                             type: string
+ *                           ProjID:
+ *                             type: string
+ *                           STID:
+ *                             type: string
+ *                           STName:
+ *                             type: string
+ *                           Value1:
+ *                             type: string
+ *                           Count1:
+ *                             type: string
+ *                           Status1:
+ *                             type: string
  *                     realtimeType:
  *                       type: string
  *                       enum: [T01, T05, T60]
  *       '400':
  *         description: 請求參數錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Bad request'
  *       '401':
  *         description: 身份驗證錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Unauthorized'
- *                   enum: [Unauthorized, Token expired]
  *       '403':
  *         description: 沒有查詢該測站的權限
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Forbidden'
  *       '500':
  *         description: 伺服器錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Internal server error'
  */
 router.get('/analytics/:PJID/:STID/realtime', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
@@ -348,8 +313,7 @@ router.get('/analytics/:PJID/:STID/realtime', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/line:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史趨勢資料
  *     description: 根據指定的測站、資料類型及時間區間，查詢歷史趨勢資料。
  *     security:
@@ -372,21 +336,22 @@ router.get('/analytics/:PJID/:STID/realtime', verifyToken, async (req, res) => {
  *       - in: query
  *         name: type
  *         required: true
- *         description: 資料類型
+ *         description: 採樣間隔，分別為 1 分鐘、5 分鐘及 60 分鐘。
  *         schema:
  *           type: string
+ *           enum: [T01, T05, T60]
  *         example: "T60"
  *       - in: query
  *         name: startDateTime
  *         required: true
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         schema:
  *           type: string
  *         example: "2026-11-01 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         schema:
  *           type: string
  *         example: "2026-11-01 23:59"
@@ -461,7 +426,7 @@ router.get('/analytics/:PJID/:STID/realtime', verifyToken, async (req, res) => {
  *                           Value1: 12.567
  *                           Value2: 8.345
  *       400:
- *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
+ *         description: 請求參數錯誤 / 開始時間不得晚於結束時間
  *       401:
  *         description: 身份驗證錯誤
  *       403:
@@ -557,8 +522,7 @@ router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/boxplot:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史盒鬚圖資料
  *     description: 根據指定的測站、資料類型及時間區間，查詢歷史盒鬚圖資料。
  *     security:
@@ -581,23 +545,24 @@ router.get('/analytics/:PJID/:STID/line', verifyToken, async (req, res) => {
  *       - in: query
  *         name: type
  *         required: true
+ *         description: 採樣間隔，分別為 1 分鐘、5 分鐘及 60 分鐘。
  *         schema:
  *           type: string
- *         description: 資料類型
- *         example: "T01"
+ *           enum: [T01, T05, T60]
+ *         example: "T60"
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 15:42"
  *       - in: query
  *         name: timeGroup
@@ -808,8 +773,7 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/heatmap:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史熱點圖資料
  *     description: 根據指定的測站、資料類型及時間區間，查詢歷史熱點圖資料。
  *     security:
@@ -835,20 +799,20 @@ router.get('/analytics/:PJID/:STID/boxplot', verifyToken, async (req, res) => {
  *         schema:
  *           type: string
  *         description: 資料類型
- *         example: "T01"
+ *         example: "T60"
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 15:42"
  *     responses:
  *       200:
@@ -1006,8 +970,7 @@ router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/wind-rose:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史風瑰圖資料
  *     description: 根據指定的測站、資料類型及時間區間，查詢歷史風瑰圖資料。
  *     security:
@@ -1030,23 +993,24 @@ router.get('/analytics/:PJID/:STID/heatmap', verifyToken, async (req, res) => {
  *       - in: query
  *         name: type
  *         required: true
+ *         description: 採樣間隔，分別為 1 分鐘、5 分鐘及 60 分鐘。
  *         schema:
  *           type: string
- *         description: 資料類型
- *         example: "T01"
+ *           enum: [T01, T05, T60]
+ *         example: "T60"
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 15:42"
  *     responses:
  *       200:
@@ -1210,8 +1174,7 @@ router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => 
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/wind-vector:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史風向風速向量圖資料
  *     description: 根據指定的測站、資料類型及時間區間，查詢歷史風向風速向量圖資料。
  *     security:
@@ -1234,10 +1197,11 @@ router.get('/analytics/:PJID/:STID/wind-rose', verifyToken, async (req, res) => 
  *       - in: query
  *         name: type
  *         required: true
+ *         description: 採樣間隔，分別為 1 分鐘、5 分鐘及 60 分鐘。
  *         schema:
  *           type: string
- *         description: 資料類型
- *         example: "T01"
+ *           enum: [T01, T05, T60]
+ *         example: "T60"
  *       - in: query
  *         name: startDateTime
  *         required: true
@@ -1398,8 +1362,7 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/daily-report:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站監測日報
  *     description: 根據指定的專案、測站、測項及時間區間，查詢整點監測日報。
  *     security:
@@ -1424,14 +1387,14 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 23:59"
  *       - in: query
  *         name: modelType
@@ -1439,7 +1402,7 @@ router.get('/analytics/:PJID/:STID/wind-vector', verifyToken, async (req, res) =
  *         schema:
  *           type: string
  *         description: 測項名稱
- *         example: "PM2.5"
+ *         example: "PM₂.₅"
  *     responses:
  *       200:
  *         description: 查詢成功
@@ -1595,8 +1558,7 @@ router.get('/analytics/:PJID/:STID/daily-report', verifyToken, async (req, res) 
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/table:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢測站歷史資料表
  *     description: 根據專案、測站、資料類型及時間區間查詢歷史資料，並驗證測站權限。
  *     security:
@@ -1692,7 +1654,7 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const userRole = String(req.user?.role ?? '').trim();
   const { PJID, STID } = req.params ?? {};
-  const { startDateTime, endDateTime, timeType, modelTypes, flagOnly } = req.query ?? {};
+  const { startDateTime, endDateTime, type, modelTypes, flagOnly } = req.query ?? {};
   const selectedModelTypes = modelTypes === undefined ? [] : [modelTypes].flat();
 
   if (!userId || !userRole) {
@@ -1703,10 +1665,10 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
   };
 
   if (
-    ![PJID, STID, startDateTime, endDateTime, timeType, ...selectedModelTypes].every(
+    ![PJID, STID, startDateTime, endDateTime, type, ...selectedModelTypes].every(
       (value) => typeof value === 'string' && value.trim()
     ) ||
-    !Object.hasOwn(TIMETYPE_MINUTES_MAP, timeType.trim()) ||
+    !Object.hasOwn(TIMETYPE_MINUTES_MAP, type.trim()) ||
     (flagOnly !== undefined &&
       (typeof flagOnly !== 'string' || !['true', 'false'].includes(flagOnly.trim())))
   ) {
@@ -1718,7 +1680,7 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
 
   const trimmedPjid = PJID.trim();
   const trimmedStid = STID.trim();
-  const trimmedTimeType = timeType.trim();
+  const trimmedTimeType = type.trim();
   const isFlagOnly = typeof flagOnly === 'string' && flagOnly.trim() === 'true';
 
   const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
@@ -1787,8 +1749,7 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/analytics/{PJID}/{STID}/monthly-report:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢自有測站月報
  *     description: 查詢有權限的測站指定期間內的每日平均值，缺少日期或測項值以 null 補齊。
  *     security:
@@ -1800,14 +1761,14 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
  *         schema:
  *           type: string
  *         description: 專案編號
- *         example: '108023'
+ *         example: '200209'
  *       - in: path
  *         name: STID
  *         required: true
  *         schema:
  *           type: string
  *         description: 測站編號
- *         example: '1'
+ *         example: '3100075'
  *       - in: query
  *         name: startDateTime
  *         required: true
@@ -1832,7 +1793,7 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
  *           items:
  *             type: string
  *         description: 測項名稱，可重複傳入 modelTypes，省略時查詢所有可用測項。Count 欄位僅供 ERP 帳號查詢。
- *         example: ['PM₂.₅', 'PM₁₀']
+ *         example: ['PM₂.₅', 'NH₃']
  *     responses:
  *       '200':
  *         description: 查詢成功
@@ -1858,65 +1819,15 @@ router.get('/analytics/:PJID/:STID/table', verifyToken, async (req, res) => {
  *                   example:
  *                     - Date_Time: '2026-11-01T00:00:00.000Z'
  *                       PM₂.₅: '12.3'
- *                       PM₁₀: null
+ *                       NH₃: null
  *       '400':
  *         description: 請求參數錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Bad request'
- *                   enum: [Bad request, Invalid date range]
  *       '401':
  *         description: 身份驗證錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Unauthorized'
- *                   enum: [Unauthorized, Token expired]
  *       '403':
  *         description: 沒有查詢該測站的權限
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Forbidden'
  *       '500':
  *         description: 伺服器錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Internal server error'
  */
 router.get('/analytics/:PJID/:STID/monthly-report', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
@@ -2033,7 +1944,7 @@ router.get('/analytics/:PJID/:STID/monthly-report', verifyToken, async (req, res
  *         schema:
  *           type: string
  *         description: 測站編號
- *         example: '1'
+ *         example: 'EPA01'
  *     responses:
  *       '200':
  *         description: 查詢成功
@@ -2065,7 +1976,21 @@ router.get('/analytics/:PJID/:STID/monthly-report', verifyToken, async (req, res
  *                       type: array
  *                       items:
  *                         type: object
- *                         additionalProperties: true
+ *                         properties:
+ *                           Date_Time:
+ *                             type: string
+ *                           ProjID:
+ *                             type: string
+ *                           STID:
+ *                             type: string
+ *                           STName:
+ *                             type: string
+ *                           Value1:
+ *                             type: string
+ *                           Count1:
+ *                             type: string
+ *                           Status1:
+ *                             type: string
  *                     realtimeType:
  *                       type: string
  *                       enum: [T60]
@@ -2074,47 +1999,10 @@ router.get('/analytics/:PJID/:STID/monthly-report', verifyToken, async (req, res
  *                       example: true
  *       '400':
  *         description: 請求參數錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Bad request'
  *       '401':
  *         description: 身份驗證錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Unauthorized'
- *                   enum: [Unauthorized, Token expired]
  *       '500':
  *         description: 伺服器錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Internal server error'
  */
 router.get('/epa/analytics/:STID/realtime', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
@@ -2175,8 +2063,7 @@ router.get('/epa/analytics/:STID/realtime', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/line:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站歷史折線圖資料
  *     description: 查詢指定 EPA 空氣品質測站在時間區間內的逐時監測資料。回傳各測項的折線圖及原始歷史資料。
  *     security:
@@ -2360,8 +2247,7 @@ router.get('/epa/analytics/:STID/line', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/boxplot:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站歷史盒鬚圖資料
  *     description: 查詢指定 EPA 空氣品質測站在時間區間內的逐時監測資料。依時間分組與指定百分位數計算五數摘要及離群值。
  *     security:
@@ -2587,8 +2473,7 @@ router.get('/epa/analytics/:STID/boxplot', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/heatmap:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站歷史熱力圖資料
  *     description: 查詢指定 EPA 空氣品質測站在時間區間內的逐時監測資料。依日期與小時彙整各測項的平均值。
  *     security:
@@ -2761,8 +2646,7 @@ router.get('/epa/analytics/:STID/heatmap', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/wind-rose:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站歷史風瑰圖資料
  *     description: 查詢指定 EPA 空氣品質測站在時間區間內的逐時監測資料。回傳八方位平均風速及十六方位的風速級距分布。
  *     security:
@@ -2940,8 +2824,7 @@ router.get('/epa/analytics/:STID/wind-rose', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/wind-vector:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站歷史風向風速向量圖資料
  *     description: 查詢指定 EPA 空氣品質測站在時間區間內的逐時監測資料。依時間回傳風速及風向角度。
  *     security:
@@ -3103,8 +2986,7 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
  * @swagger
  * /aiot/epa/analytics/{STID}/daily-report:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢 EPA 測站監測日報
  *     description: 根據指定的 EPA 測站、測項及時間區間，查詢整點監測日報。
  *     security:
@@ -3116,20 +2998,20 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
  *         schema:
  *           type: string
  *         description: 測站編號
- *         example: "1"
+ *         example: "EPA01"
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 23:59"
  *       - in: query
  *         name: modelType
@@ -3137,7 +3019,7 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
  *         schema:
  *           type: string
  *         description: 測項名稱或代碼
- *         example: "PM25"
+ *         example: "細懸浮微粒"
  *     responses:
  *       200:
  *         description: 查詢成功
@@ -3192,7 +3074,7 @@ router.get('/epa/analytics/:STID/wind-vector', verifyToken, async (req, res) => 
  *                       "22:00": null
  *                       "23:00": null
  *       400:
- *         description: 請求參數錯誤 || 開始時間不得晚於結束時間
+ *         description: 請求參數錯誤 / 開始時間不得晚於結束時間
  *       401:
  *         description: 身份驗證錯誤
  *       500:
@@ -3202,6 +3084,7 @@ router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) =>
   const userId = String(req.user?.ID ?? '').trim();
   const { STID } = req.params ?? {};
   const { startDateTime, endDateTime, modelType } = req.query ?? {};
+  
 
   if (!userId) {
     return res.status(401).json({
@@ -3290,8 +3173,7 @@ router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) =>
  * @swagger
  * /aiot/epa/analytics/{STID}/table:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢環境部測站歷史資料表
  *     description: 依測站及時間區間查詢整點歷史紀錄，回傳所選測項。
  *     security:
@@ -3303,20 +3185,20 @@ router.get('/epa/analytics/:STID/daily-report', verifyToken, async (req, res) =>
  *         schema:
  *           type: string
  *         description: 測站編號
- *         example: "1"
+ *         example: "EPA01"
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢起始時間，格式 yyyy-MM-dd HH:mm
+ *         description: 起始時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 00:00"
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間，格式 yyyy-MM-dd HH:mm
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
  *         example: "2026-11-23 23:59"
  *       - in: query
  *         name: modelTypes
@@ -3454,8 +3336,7 @@ router.get('/epa/analytics/:STID/table', verifyToken, async (req, res) => {
  * @swagger
  * /aiot/epa/analytics/{STID}/monthly-report:
  *   get:
- *     tags:
- *       - Chart
+ *     tags: [Chart]
  *     summary: 查詢公開測站月報
  *     description: 查詢環境部測站指定期間內的每日平均值，無資料的日期仍會回傳，各測項值為 null。
  *     security:
@@ -3467,21 +3348,21 @@ router.get('/epa/analytics/:STID/table', verifyToken, async (req, res) => {
  *         schema:
  *           type: string
  *         description: 測站編號
- *         example: '1'
+ *         example: 'EPA01'
  *       - in: query
  *         name: startDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢開始時間
- *         example: '2026-11-01 00:00:00'
+ *         description: 開始時間，格式 yyyy-MM-dd HH:mm
+ *         example: '2026-11-01 00:00'
  *       - in: query
  *         name: endDateTime
  *         required: true
  *         schema:
  *           type: string
- *         description: 查詢結束時間
- *         example: '2026-11-30 23:59:59'
+ *         description: 結束時間，格式 yyyy-MM-dd HH:mm
+ *         example: '2026-11-30 23:59'
  *       - in: query
  *         name: modelTypes
  *         required: false
@@ -3521,48 +3402,10 @@ router.get('/epa/analytics/:STID/table', verifyToken, async (req, res) => {
  *                       PM10: null
  *       '400':
  *         description: 請求參數錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Bad request'
- *                   enum: [Bad request, Invalid date range]
  *       '401':
  *         description: 身份驗證錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Unauthorized'
- *                   enum: [Unauthorized, Token expired]
  *       '500':
  *         description: 伺服器錯誤
- *         content:
- *           application/json:
- *             schema:
- *               type: object
- *               required: [success, message]
- *               properties:
- *                 success:
- *                   type: boolean
- *                   example: false
- *                 message:
- *                   type: string
- *                   example: 'Internal server error'
  */
 router.get('/epa/analytics/:STID/monthly-report', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
