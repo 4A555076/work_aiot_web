@@ -2,22 +2,36 @@ import api from "../lib/api";
 
 
 export const getProjectsList = async () => {
-  const response = await api.post(`/projects`);
+  const response = await api.get(`/projects`);
   return response.data.data;
 };
 
-export const getStationList = async (params) => {
-  const response = await api.post(`/projects/stations`, params);
+export const getStationList = async ({ PJID, ...params }) => {
+  const response = await api.get(`/projects/${PJID}/stations`, { 
+    params: params
+  });
+
   return response.data.data;
 };
 
-export const getStationDetailInfoData = async (params) => {
-  const response = await api.post(`/stations/detail`, params);
+export const getStationModelData = async ({ PJID, STID, ...params }) => {
+  const response = await api.get(`/projects/${params.PJID}/stations/${STID}/models`, { 
+    params: params
+  });
+
   return response.data.data;
 };
 
-export const getMissingHourData = async (params) => {
-  const response = await api.post(`/projects/missing-hour`, params);
+export const getStationDetailInfoData = async ({ PJID, STID, ...params}) => {
+  const response = await api.get(`/projects/${PJID}/stations/${STID}`, { 
+    params: params
+  });
+
+  return response.data.data;
+};
+
+export const getMissingHourData = async ({ PJID }) => {
+  const response = await api.get(`/projects/${PJID}/missing-hours`);
   return response.data.data;
 };
 
@@ -98,11 +112,6 @@ export const getStationDisconnectedData = async (params) => {
 
 export const getStationData = async (STID, params) => {
   const response = await api.post(`/station/data/${STID}`, params);
-  return response.data.data;
-};
-
-export const getStationModelData = async (STID, params) => {
-  const response = await api.post(`/station/model/${STID}`, params);
   return response.data.data;
 };
 

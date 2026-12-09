@@ -8,10 +8,14 @@ const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
 const { dateFormatLocal, dateIsSameTime } = require('../utils/dateUtils');
 const { fileEnsureDirectory, fileRemoveAll, fileRenamePathKeys } = require('../utils/fileUtils');
-const { formatChemicalFormula,formatTruncateDecimal } = require('../utils/commonUtils');
 const { geoCalculateHaversineDistance } = require('../utils/geoUtils');
 const { idGenerateDateSequence, idGenerateMonthlySequence } = require('../utils/idUtils');
 const { uploadCreateImageMiddleware, uploadRunMiddleware } = require('../utils/uploadUtils');
+const {
+  formatChemicalFormula,
+  formatTruncateDecimal,
+  formatDate 
+} = require('../utils/commonUtils');
 
 const INSPECTION_IMAGE_BASE_PATH = '\\\\192.168.3.204\\JSEnE_new\\JS99_暫存區\\_datAIOT\\_inspection_Image';
 const INSPECTION_IMAGE_DIRECTIONS = ['East', 'South', 'North', 'West'];
@@ -30,325 +34,692 @@ function inspectionImageSignatureIsValid(signature, userID, bookID, fileName) {
   return crypto.timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'));
 }
 
-router.post('/projects', verifyToken, async (req, res) => {
-  const { ID } = req.user;
 
-  if (!ID) {
+/**
+ * @swagger
+ * /aiot/projects:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢專案清單
+ *     description: 回傳登入者有權限且啟用中的專案，依專案編號降冪排序。
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       PJID:
+ *                         type: string
+ *                         description: 事件代碼
+ *                         example: "112078"
+ *                       PJName_TW:
+ *                         type: string
+ *                         description: 專案中文描述
+ *                         example: "小型專案"
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '500':
+ *         description: 伺服器錯誤
+ */
+router.get('/projects', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+
+  if (!userId) {
     return res.status(401).json({
       success: false,
-      message: 'ID is missing.',
+      message: 'Unauthorized',
     });
-  }
-
-  try {
-    const [aiotDb, webAiotDb] = await Promise.all([
-      getConnection('AIOT'),
-      getConnection('WebAIOT'),
-    ]);
-
-    const query = `
-        SELECT [ID], [PROJID], [ENABLE] 
-        FROM [WebAIOT].[dbo].[cfg_CtrlUserPJID] 
-        WHERE [ID] = @ID AND [ENABLE] = 1;
-      `;
-
-    const query2 = `
-        SELECT [PJID], [PJName_TW] 
-        FROM [AIOT].[dbo].[ctrlProject] 
-        WHERE [actPJID] = 1 
-        ORDER BY [PJID] DESC
-      `;
-
-    const [result, result2] = await Promise.all([
-      webAiotDb.request().input('ID', sql.VarChar, ID).query(query),
-
-      aiotDb.request().query(query2),
-    ]);
-
-    const visibleProjSet = new Set(result.recordset.map((row) => row.PROJID));
-
-    const filtered = result2.recordset.filter((proj) => visibleProjSet.has(proj.PJID));
-
-    res.status(200).json({
-      success: true,
-      data: filtered,
-    });
-
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    res.status(500).json({
-      success: false,
-      message: '伺服器錯誤',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/projects/stations', verifyToken, async (req, res) => {
-  const { ID } = req.user;
-  const { PJID, enabled } = req.body;
-
-  if (!ID) {
-    return res.status(401).json({
-      success: false,
-      message: 'ID is missing.',
-    });
-  }
-
-  if (!PJID) {
-    return res.status(400).json({ success: false, message: 'PJID 為必填欄位。' });
   }
 
   try {
     const aiotDb = await getConnection('AIOT');
 
-    const query = `EXEC [dbo].[GetUserStations] @ID = @ID, @InputPJID = @PJID, @Enabled = @enabled`;
+    const query = `
+      SELECT
+        a.[PJID],
+        a.[PJName_TW]
+      FROM [AIOT].[dbo].[ctrlProject] a
+      WHERE a.[actPJID] = 1
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] b
+          WHERE b.[ID] = @ID
+            AND b.[ENABLE] = 1
+            AND b.[PROJID] = a.[PJID]
+        )
+      ORDER BY a.[PJID] DESC;
+    `;
 
     const result = await aiotDb
       .request()
-      .input('ID', sql.VarChar, ID)
-      .input('PJID', sql.VarChar, PJID)
+      .input('ID', sql.VarChar, userId)
+      .query(query);
+
+    return res.status(200).json({
+      success: true,
+      data: result.recordset,
+    });
+
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
+
+router.get('/projects/:PJID/stations', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { PJID } = req.params ?? {};
+  const { enabled } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID].every(
+      (value) => typeof value === 'string' && value.trim()
+    ) ||
+    (enabled !== undefined &&
+      (typeof enabled !== 'string' || !['0', '1'].includes(enabled.trim())))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  const trimmedPjid = PJID.trim();
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+
+    const query = `
+      SELECT
+        a.[ProjID],
+        b.[PJName_TW],
+        a.[STID],
+        a.[IIT],
+        a.[Desc],
+        a.[geoLat],
+        a.[geoLng]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      INNER JOIN [AIOT].[dbo].[ctrlProject] b
+        ON a.[ProjID] = b.[PJID]
+      WHERE a.[ProjID] = @PJID
+        AND (@enabled IS NULL OR a.[Enabled] = @enabled)
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
+
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
       .input('enabled', sql.Int, enabled)
       .query(query);
 
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      data: result.recordset
+      data: result.recordset,
     });
-
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
 
-router.post('/stations/detail', verifyToken, async (req, res) => {
-  const { PJID, STID } = req.body;
+router.get('/projects/:PJID/stations/:STID/models', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
 
-  if (!PJID || !STID) {
-    return res.status(400).json({ success: false, message: 'PJID 與 STID 為必填欄位。' });
-  }
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID, STID].every(
+      (value) => typeof value === 'string' && value.trim()
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
 
   try {
     const aiotDb = await getConnection('AIOT');
 
     const query = `
-          SELECT 
-              [ProjID],[PJName_TW],[STID],[IIT],[geoLat],[geoLng],[County],[Town],
-              [AreaType],[Area],[Desc],[Alt],[BinVer],[StuFreq],[KinUpDateTime],[DeviceID]
-          FROM [dbo].[ctrlStation] CS
-          INNER JOIN [dbo].[ctrlProject] CP ON CS.ProjID = CP.PJID
-          where [ProjID] = @PJID AND [STID] = @STID
-        `;
+      SELECT
+        a.[ProjID],
+        a.[STID],
+        a.[IIT],
+        b.[ParName1],
+        b.[ParName2],
+        b.[ParName3],
+        b.[ParName4],
+        b.[ParName5],
+        b.[ParName6],
+        b.[ParName7],
+        b.[ParName8],
+        b.[ParUnit1],
+        b.[ParUnit2],
+        b.[ParUnit3],
+        b.[ParUnit4],
+        b.[ParUnit5],
+        b.[ParUnit6],
+        b.[ParUnit7],
+        b.[ParUnit8]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      INNER JOIN [AIOT].[dbo].[cfgModel] b
+        ON a.[Model] = b.[Model]
+      WHERE a.[ProjID] = @PJID
+        AND a.[STID] = @STID
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
 
     const result = await aiotDb
       .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('STID', sql.VarChar, STID)
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('STID', sql.VarChar, trimmedStid)
       .query(query);
 
-    res.status(200).json({
-      success: true,
-      data: result.recordset
+    if (!result.recordset.length) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
+    }
+
+    const models = result.recordset.map((record) => {
+      if (userRole !== 'ERP') return record;
+
+      const updatedRecord = { ...record };
+
+      Object.entries(record).forEach(([key, value]) => {
+        if (key.startsWith('ParName')) {
+          updatedRecord[key] = formatChemicalFormula(value, 'subscript');
+          updatedRecord[`${key}Count`] = value
+            ? `${updatedRecord[key]} (Count)`
+            : null;
+        } else if (key.startsWith('ParUnit')) {
+          updatedRecord[key] = formatChemicalFormula(value, 'subscript');
+        }
+      });
+
+      return updatedRecord;
     });
 
+    return res.status(200).json({
+      success: true,
+      data: models,
+    });
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
 
-router.post('/projects/missing-hour', verifyToken, async (req, res) => {
-  const { PJID } = req.body;
-  const { ID } = req.user;
+router.get('/projects/:PJID/stations/:STID', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
 
-  if (!ID) {
+  if (!userId) {
     return res.status(401).json({
       success: false,
-      message: 'ID is missing.',
+      message: 'Unauthorized',
     });
-  }
+  };
 
-  if (!PJID) {
+  if (
+    ![PJID, STID].every(
+      (value) => typeof value === 'string' && value.trim()
+    )
+  ) {
     return res.status(400).json({
       success: false,
-      message: 'PJID 為必填欄位。',
+      message: 'Bad request',
     });
-  }
+  };
+
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
 
   try {
     const aiotDb = await getConnection('AIOT');
 
-    const query = 'EXEC dbo.GetAccessStation @ID = @ID, @ProjIDFilter = @ProjIDFilter';
+    const query = `
+      SELECT
+        a.[ProjID],
+        b.[PJName_TW],
+        a.[STID],
+        a.[IIT],
+        a.[geoLat],
+        a.[geoLng],
+        a.[County],
+        a.[Town],
+        a.[AreaType],
+        a.[Area],
+        a.[Desc],
+        a.[Alt],
+        a.[BinVer],
+        a.[StuFreq],
+        a.[KinUpDateTime],
+        a.[DeviceID]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      INNER JOIN [AIOT].[dbo].[ctrlProject] b
+        ON a.[ProjID] = b.[PJID]
+      WHERE a.[ProjID] = @PJID
+        AND a.[STID] = @STID
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
+
     const result = await aiotDb
       .request()
-      .input('ID', sql.VarChar, ID)
-      .input('ProjIDFilter', sql.VarChar, PJID)
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('STID', sql.VarChar, trimmedStid)
       .query(query);
 
-    const query2 = `
-      SELECT TOP (1)
-        [tbAIOT]
-      FROM [AIOT].[dbo].[ctrlProject]
-      WHERE [PJID] = @PJID;
-    `;
-    const result2 = await aiotDb.request().input('PJID', sql.VarChar, PJID).query(query2);
-
-    const tbAIOT = result2.recordset[0]?.tbAIOT;
-
-    if (!tbAIOT) {
-      return res.status(404).json({
+    if (!result.recordset.length) {
+      return res.status(403).json({
         success: false,
-        message: '查無指定專案。',
+        message: 'Forbidden',
       });
     }
 
-    if (!/^[A-Za-z0-9_]+$/.test(tbAIOT)) {
-      console.error(`Invalid ctrlProject.tbAIOT value for PJID ${PJID}`);
+    return res.status(200).json({
+      success: true,
+      data: result.recordset,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
+
+router.get('/projects/:PJID/missing-hours', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { PJID } = req.params ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID].every(
+      (value) => typeof value === 'string' && value.trim()
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedPjid = PJID.trim();
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+
+    const query = `
+      SELECT
+        a.[tbAIOT]
+      FROM [AIOT].[dbo].[ctrlProject] a
+      WHERE a.[PJID] = @PJID
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[PJID]
+        );
+    `;
+
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .query(query);
+
+
+    if (!result.recordset.length) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
+    }
+
+    const { tbAIOT } = result.recordset[0];
+
+    if (!tbAIOT || !/^[A-Za-z0-9_]+$/.test(tbAIOT)) {
+      console.error(`Invalid ctrlProject.tbAIOT value for PJID ${trimmedPjid}`);
+
       return res.status(500).json({
         success: false,
-        message: '專案資料表設定錯誤。',
+        message: 'Internal server error',
       });
-    }
+    };
 
-    // 日期與小時邏輯處理
     const now = new Date();
     const currentHour = now.getHours();
 
+    const todayStr = formatDate(now, 'yyyy-MM-dd', false);
+    const yesterdayStr = formatDate(
+      new Date(now.getTime() - 24 * 60 * 60 * 1000),
+      'yyyy-MM-dd',
+      false
+    );
+
     let onlyDate, prevDate, currentColumn, prevColumn;
 
-    const todayStr = dateFormatLocal(now);
-    const yesterdayDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    const yesterdayStr = dateFormatLocal(yesterdayDate);
-
     if (currentHour === 0) {
-      // 00:00 → 昨天 23 vs 22
-      currentColumn = 'A.dCnt23';
-      prevColumn = 'A.dCnt22';
+      currentColumn = 'a.[dCnt23]';
+      prevColumn = 'a.[dCnt22]';
       onlyDate = yesterdayStr;
-      // 前天
-      prevDate = dateFormatLocal(new Date(now.getTime() - 48 * 60 * 60 * 1000));
+      prevDate = formatDate(
+        new Date(now.getTime() - 48 * 60 * 60 * 1000),
+        'yyyy-MM-dd',
+        false
+      );
     } else if (currentHour === 1) {
-      // 01:00 → 今天 00 - 昨天 23
-      currentColumn = 'A.dCnt00';
-      prevColumn = 'P.Prev_dCnt23';
+      currentColumn = 'a.[dCnt00]';
+      prevColumn = 'p.[Prev_dCnt23]';
       onlyDate = todayStr;
       prevDate = yesterdayStr;
     } else {
-      // 02~23
-      const curH = (currentHour - 1).toString().padStart(2, '0');
-      const preH = (currentHour - 2).toString().padStart(2, '0');
-      currentColumn = `A.dCnt${curH}`;
-      prevColumn = `A.dCnt${preH}`;
+      const curH = String(currentHour - 1).padStart(2, '0');
+      const preH = String(currentHour - 2).padStart(2, '0');
+
+      currentColumn = `a.[dCnt${curH}]`;
+      prevColumn = `a.[dCnt${preH}]`;
       onlyDate = todayStr;
       prevDate = yesterdayStr;
     }
 
-    const query3 = `
-            WITH PrevData AS (
-                SELECT STID, dCnt23 AS Prev_dCnt23
-                FROM [dbo].[${tbAIOT}TDR]
-                WHERE Date_Time = @prevDate
-            )
-            SELECT 
-                CONVERT(VARCHAR(19), A.Date_Time, 126) AS Date_Time, 
-                C.ProjID, 
-                A.STID, 
-                B.criteriaTDR, 
-                C.IIT, 
-                C.[Desc],
-                P.Prev_dCnt23,
-                A.dCnt00, A.dCnt01, A.dCnt02, A.dCnt03, A.dCnt04,
-                A.dCnt05, A.dCnt06, A.dCnt07, A.dCnt08, A.dCnt09,
-                A.dCnt10, A.dCnt11, A.dCnt12, A.dCnt13, A.dCnt14,
-                A.dCnt15, A.dCnt16, A.dCnt17, A.dCnt18, A.dCnt19,
-                A.dCnt20, A.dCnt21, A.dCnt22, A.dCnt23
-            FROM [dbo].[${tbAIOT}TDR] A
-            LEFT JOIN PrevData P ON A.STID = P.STID
-            INNER JOIN [dbo].[ctrlProject] B ON A.ProjID = B.PJID
-            INNER JOIN [dbo].[ctrlStation] C ON A.STID = C.STID
-            WHERE C.Enabled = 1
-              AND A.Date_Time = @onlyDate
-              AND (
-                  (${currentColumn} IS NULL AND ${prevColumn} IS NULL)
-                  OR (${currentColumn} IS NULL AND ${prevColumn} IS NOT NULL)
-                  OR (ISNULL(CAST(${currentColumn} AS INT), 0) - ISNULL(CAST(${prevColumn} AS INT), 0) > B.criteriaTDR)
+    const query2 = `
+      WITH PrevData AS (
+        SELECT
+          [ProjID],
+          [STID],
+          [dCnt23] AS [Prev_dCnt23]
+        FROM [AIOT].[dbo].[${tbAIOT}TDR]
+        WHERE [ProjID] = @PJID
+          AND [Date_Time] = @prevDate
+      )
+      SELECT
+        CONVERT(VARCHAR(19), a.[Date_Time], 126) AS [Date_Time],
+        c.[ProjID],
+        a.[STID],
+        b.[criteriaTDR],
+        c.[IIT],
+        c.[Desc],
+        p.[Prev_dCnt23],
+        a.[dCnt00],
+        a.[dCnt01],
+        a.[dCnt02],
+        a.[dCnt03],
+        a.[dCnt04],
+        a.[dCnt05],
+        a.[dCnt06],
+        a.[dCnt07],
+        a.[dCnt08],
+        a.[dCnt09],
+        a.[dCnt10],
+        a.[dCnt11],
+        a.[dCnt12],
+        a.[dCnt13],
+        a.[dCnt14],
+        a.[dCnt15],
+        a.[dCnt16],
+        a.[dCnt17],
+        a.[dCnt18],
+        a.[dCnt19],
+        a.[dCnt20],
+        a.[dCnt21],
+        a.[dCnt22],
+        a.[dCnt23]
+      FROM [AIOT].[dbo].[${tbAIOT}TDR] a
+      LEFT JOIN PrevData p
+        ON a.[ProjID] = p.[ProjID]
+        AND a.[STID] = p.[STID]
+      INNER JOIN [AIOT].[dbo].[ctrlProject] b
+        ON a.[ProjID] = b.[PJID]
+      INNER JOIN [AIOT].[dbo].[ctrlStation] c
+        ON a.[ProjID] = c.[ProjID]
+        AND a.[STID] = c.[STID]
+      WHERE a.[ProjID] = @PJID
+        AND a.[Date_Time] = @onlyDate
+        AND c.[Enabled] = 1
+        AND (
+          ${currentColumn} IS NULL
+          OR (
+            ISNULL(CAST(${currentColumn} AS INT), 0)
+            - ISNULL(CAST(${prevColumn} AS INT), 0)
+            > b.[criteriaTDR]
+          )
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
               )
-        `;
+            )
+        );
+    `;
 
-    const result3 = await aiotDb
+    const result2 = await aiotDb
       .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
       .input('prevDate', sql.VarChar, prevDate)
       .input('onlyDate', sql.VarChar, onlyDate)
-      .query(query3);
+      .query(query2);
 
-    const filtered = result3.recordset.filter((missingHour) =>
-      result.recordset.some((accessibleStation) => accessibleStation.STID === missingHour.STID),
-    );
-
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      data: filtered
+      data: result2.recordset,
     });
-
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
 
-router.post('/projects/thresholdOver', verifyToken, async (req, res) => {
-  const { ID } = req.user;
-  const { PJID } = req.body;
+router.get('/projects/:PJID/alarms', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { PJID } = req.params ?? {};
 
-  if (!ID) {
+  if (!userId) {
     return res.status(401).json({
       success: false,
-      message: 'ID is missing.',
+      message: 'Unauthorized',
     });
   }
+
+  if (
+    ![PJID].every(
+      (value) => typeof value === 'string' && value.trim()
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  const trimmedPjid = PJID.trim();
 
   try {
     const aiotDb = await getConnection('AIOT');
 
-    const query = 'EXEC [STP_AIOTWEB_GetStationAlarmByProjID] @PJID = @PJID';
+    const query = `
+      SELECT
+        a.[STID]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      WHERE a.[ProjID] = @PJID
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
 
-    const result = await aiotDb.request().input('PJID', sql.VarChar, PJID).query(query);
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .query(query);
 
-    // (暫時)篩掉 PJ:110011 測項CO
-    const filtered = result.recordset.filter((row) => row.ITEM !== 'CO');
+    if (!result.recordset.length) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
+    }
 
-    res.status(200).json({
+    const query2 = `
+      EXEC [dbo].[STP_AIOTWEB_GetStationAlarmByProjID]
+        @PJID = @PJID;
+    `;
+
+    const result2 = await aiotDb
+      .request()
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .query(query2);
+
+    const accessibleStations = new Set(
+      result.recordset.map(({ STID }) => STID)
+    );
+
+    const filtered = result2.recordset.filter(
+      (row) => accessibleStations.has(row.STID) && row.ITEM !== 'CO'
+    );
+
+    return res.status(200).json({
       success: true,
-      data: filtered
+      data: filtered,
     });
-
   } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: '伺服器錯誤',
-      error: error.message,
+      message: 'Internal server error',
     });
   }
 });
+
+
+
+
+
 
 router.post('/projects/disconnections', verifyToken, async (req, res) => {
   const { ID } = req.user;
@@ -1398,66 +1769,6 @@ router.post('/station/data/:STID', verifyToken, async (req, res) => {
     res.status(200).json({
       success: true,
       data: roundedRecordset,
-    });
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    res.status(500).json({
-      success: false,
-      message: '伺服器錯誤',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/station/model/:STID', verifyToken, async (req, res) => {
-  const { role } = req.user;
-  const { STID } = req.params;
-  const { PJID } = req.body;
-
-  if (!role) return res.status(401).json({ success: false, message: 'Role is missing.' });
-
-  if (!STID || !PJID) {
-    return res.status(400).json({ success: false, message: 'STID 與 PJID 為必填欄位。' });
-  }
-
-  try {
-    const aiotDb = await getConnection('AIOT');
-
-    const query = `
-            SELECT [ProjID],[STID],[IIT],
-            [ParName1],[ParName2],[ParName3],[ParName4],[ParName5],[ParName6],[ParName7],[ParName8],
-            [ParUnit1],[ParUnit2],[ParUnit3],[ParUnit4],[ParUnit5],[ParUnit6],[ParUnit7],[ParUnit8]
-            FROM [AIOT].[dbo].[ctrlStation] A 
-            INNER JOIN [AIOT].[dbo].[cfgModel] B ON A.Model = B.Model 
-            where [ProjID] = @PJID AND [STID] = @STID
-        `;
-    const result = await aiotDb
-      .request()
-      .input('PJID', sql.VarChar, PJID)
-      .input('STID', sql.VarChar, STID)
-      .query(query);
-
-    if (role === 'ERP') {
-      result.recordset = result.recordset.map((record) => {
-        const updatedRecord = { ...record };
-
-        Object.entries(record).forEach(([key, value]) => {
-          if (key.startsWith('ParName')) {
-            updatedRecord[key] = formatChemicalFormula(value,"subscript"); // 直接覆蓋原欄位值
-            updatedRecord[`${key}Count`] = value ? `${updatedRecord[key]} (Count)` : null;
-          } else if (key.startsWith('ParUnit')) {
-            updatedRecord[key] = formatChemicalFormula(value, "subscript");
-          }
-        });
-
-        return updatedRecord;
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      data: result.recordset,
     });
   } catch (error) {
     console.error(`${req.method} ${req.originalUrl} error:`, error);
