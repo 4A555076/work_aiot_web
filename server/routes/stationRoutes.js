@@ -63,7 +63,7 @@ function inspectionImageSignatureIsValid(signature, userID, bookID, fileName) {
  *                       PJID:
  *                         type: string
  *                         description: 事件代碼
- *                         example: "112078"
+ *                         example: "107038"
  *                       PJName_TW:
  *                         type: string
  *                         description: 專案中文描述
@@ -122,6 +122,77 @@ router.get('/projects', verifyToken, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/stations:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢專案測站清單
+ *     description: 回傳使用者可查詢的專案測站，可依啟用狀態篩選。查無符合條件的測站時回傳空陣列。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *       - in: query
+ *         name: enabled
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: ["0", "1"]
+ *         description: 測站啟用狀態，0 為停用，1 為啟用，省略時查詢所有狀態。
+ *         example: "1"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       ProjID:
+ *                         type: string
+ *                         example: "107038"
+ *                         description: 專案編號
+ *                       PJName_TW:
+ *                         type: string
+ *                         description: 專案中文名稱
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       IIT:
+ *                         type: string
+ *                         description: 測站名稱
+ *                       Desc:
+ *                         type: string
+ *                         description: 測站描述
+ *                       geoLat:
+ *                         type: number
+ *                         description: 緯度
+ *                       geoLng:
+ *                         type: number
+ *                         description: 經度
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '500':
+ *         description: 伺服器錯誤
+ */
 router.get('/projects/:PJID/stations', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const { PJID } = req.params ?? {};
@@ -204,6 +275,162 @@ router.get('/projects/:PJID/stations', verifyToken, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/stations/{STID}/models:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢測站測項設定
+ *     description: 回傳指定測站的測項名稱及單位。ERP 帳號的測項名稱及單位會套用化學式下標格式，並額外回傳各測項的筆數顯示名稱。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "O30218"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       ProjID:
+ *                         type: string
+ *                         example: "107038"
+ *                         description: 專案編號
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       IIT:
+ *                         type: string
+ *                         description: 測站名稱
+ *                       ParName1:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 1 個測項名稱
+ *                       ParName2:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 2 個測項名稱
+ *                       ParName3:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 3 個測項名稱
+ *                       ParName4:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 4 個測項名稱
+ *                       ParName5:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 5 個測項名稱
+ *                       ParName6:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 6 個測項名稱
+ *                       ParName7:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 7 個測項名稱
+ *                       ParName8:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 8 個測項名稱
+ *                       ParUnit1:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 1 個測項單位
+ *                       ParUnit2:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 2 個測項單位
+ *                       ParUnit3:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 3 個測項單位
+ *                       ParUnit4:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 4 個測項單位
+ *                       ParUnit5:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 5 個測項單位
+ *                       ParUnit6:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 6 個測項單位
+ *                       ParUnit7:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 7 個測項單位
+ *                       ParUnit8:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 8 個測項單位
+ *                       ParName1Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 1 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName2Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 2 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName3Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 3 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName4Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 4 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName5Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 5 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName6Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 6 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName7Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 7 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *                       ParName8Count:
+ *                         type: string
+ *                         nullable: true
+ *                         description: 第 8 個測項的筆數顯示名稱，僅 ERP 帳號回傳
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '403':
+ *         description: 查無可存取的測站測項設定
+ *       '500':
+ *         description: 伺服器錯誤
+ */
 router.get('/projects/:PJID/stations/:STID/models', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const userRole = String(req.user?.role ?? '').trim();
@@ -323,6 +550,106 @@ router.get('/projects/:PJID/stations/:STID/models', verifyToken, async (req, res
   }
 });
 
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/stations/{STID}:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢測站詳細資料
+ *     description: 回傳指定測站的基本資料、位置及設備資訊。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "O30218"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       ProjID:
+ *                         type: string
+ *                         example: "107038"
+ *                         description: 專案編號
+ *                       PJName_TW:
+ *                         type: string
+ *                         description: 專案中文名稱
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       IIT:
+ *                         type: string
+ *                         description: 測站名稱
+ *                       Desc:
+ *                         type: string
+ *                         description: 測站描述
+ *                       geoLat:
+ *                         type: number
+ *                         description: 緯度
+ *                       geoLng:
+ *                         type: number
+ *                         description: 經度
+ *                       County:
+ *                         type: string
+ *                         description: 縣市
+ *                       Town:
+ *                         type: string
+ *                         description: 鄉鎮市區
+ *                       AreaType:
+ *                         type: string
+ *                         description: 區域類型
+ *                       Area:
+ *                         type: string
+ *                         description: 區域
+ *                       Alt:
+ *                         type: number
+ *                         description: 海拔高度
+ *                       BinVer:
+ *                         type: string
+ *                         description: 韌體版本
+ *                       StuFreq:
+ *                         description: 取樣頻率
+ *                       KinUpDateTime:
+ *                         type: string
+ *                         format: date-time
+ *                         nullable: true
+ *                         description: 設備更新時間
+ *                       DeviceID:
+ *                         type: string
+ *                         description: 設備編號
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '403':
+ *         description: 查無可存取的指定測站
+ *       '500':
+ *         description: 伺服器錯誤
+ */
 router.get('/projects/:PJID/stations/:STID', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const { PJID, STID } = req.params ?? {};
@@ -419,6 +746,168 @@ router.get('/projects/:PJID/stations/:STID', verifyToken, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/missing-hours:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢專案測站缺值統計
+ *     description: 回傳有權限且已啟用的測站中，最近一個已結束小時的缺值計數為空值，或與前一小時的差值超過專案門檻的測站及其每小時計數。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                         description: 統計日期，格式為 yyyy-MM-ddTHH:mm:ss
+ *                       ProjID:
+ *                         type: string
+ *                         example: "107038"
+ *                         description: 專案編號
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       IIT:
+ *                         type: string
+ *                         description: 測站名稱
+ *                       Desc:
+ *                         type: string
+ *                         description: 測站描述
+ *                       criteriaTDR:
+ *                         type: integer
+ *                         description: 缺值判定門檻
+ *                       Prev_dCnt23:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 前一日 23 時的缺值計數
+ *                       dCnt00:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 00 時的缺值計數
+ *                       dCnt01:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 01 時的缺值計數
+ *                       dCnt02:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 02 時的缺值計數
+ *                       dCnt03:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 03 時的缺值計數
+ *                       dCnt04:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 04 時的缺值計數
+ *                       dCnt05:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 05 時的缺值計數
+ *                       dCnt06:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 06 時的缺值計數
+ *                       dCnt07:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 07 時的缺值計數
+ *                       dCnt08:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 08 時的缺值計數
+ *                       dCnt09:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 09 時的缺值計數
+ *                       dCnt10:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 10 時的缺值計數
+ *                       dCnt11:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 11 時的缺值計數
+ *                       dCnt12:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 12 時的缺值計數
+ *                       dCnt13:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 13 時的缺值計數
+ *                       dCnt14:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 14 時的缺值計數
+ *                       dCnt15:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 15 時的缺值計數
+ *                       dCnt16:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 16 時的缺值計數
+ *                       dCnt17:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 17 時的缺值計數
+ *                       dCnt18:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 18 時的缺值計數
+ *                       dCnt19:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 19 時的缺值計數
+ *                       dCnt20:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 20 時的缺值計數
+ *                       dCnt21:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 21 時的缺值計數
+ *                       dCnt22:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 22 時的缺值計數
+ *                       dCnt23:
+ *                         type: integer
+ *                         nullable: true
+ *                         description: 23 時的缺值計數
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '403':
+ *         description: 查無可存取的指定專案
+ *       '500':
+ *         description: 伺服器錯誤
+ */
 router.get('/projects/:PJID/missing-hours', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const { PJID } = req.params ?? {};
@@ -622,6 +1111,56 @@ router.get('/projects/:PJID/missing-hours', verifyToken, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/alarms:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢專案測站警報
+ *     description: 回傳使用者可查詢的測站警報，並排除 CO 測項。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     additionalProperties: true
+ *                     properties:
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       ITEM:
+ *                         type: string
+ *                         description: 警報測項
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '403':
+ *         description: 專案內查無可存取的測站
+ *       '500':
+ *         description: 伺服器錯誤
+ */
 router.get('/projects/:PJID/alarms', verifyToken, async (req, res) => {
   const userId = String(req.user?.ID ?? '').trim();
   const { PJID } = req.params ?? {};

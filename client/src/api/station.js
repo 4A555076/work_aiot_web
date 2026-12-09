@@ -35,10 +35,12 @@ export const getMissingHourData = async ({ PJID }) => {
   return response.data.data;
 };
 
-export const getThresholdOverData = async (params) => {
-  const response = await api.post(`/projects/thresholdOver`, params);
+export const getThresholdOverData = async ({ PJID }) => {
+  const response = await api.get(`/projects/${PJID}/alarms`);
   return response.data.data;
 };
+
+
 
 export const getDisconnectedData = async (params) => {
   const response = await api.post(`/projects/disconnections`, params);
