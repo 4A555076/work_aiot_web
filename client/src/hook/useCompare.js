@@ -140,19 +140,19 @@ export function useStationModelData() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  const fetchStationModelData = async (STID, params) => {
+  const fetchStationModelData = async (STID, PJID) => {
     setLoading(true);
     setError(null);
 
     try {
       let options = TAQMN_ITEMS;
 
-      if (params.PJID !== "TAQMN") {
-        const res = await getStationModelData(STID, params);
+      if (PJID !== "TAQMN") {
+        const res = await getStationModelData({ PJID, STID });
         options = createStationModelOptions(res);
       }
 
-      const cacheKey = `${params.PJID}::${STID}`;
+      const cacheKey = `${PJID}::${STID}`;
       setData((current) => ({
         ...current,
         [cacheKey]: options,
@@ -187,7 +187,7 @@ export function useCompareChartData() {
       const res = await Promise.allSettled(
         paramsList.map(({ PJID, ...params }) => PJID === "TAQMN"
           ? getTAQMNStationData(params)
-          : getStationData(params.STID, { PJID, ...params })),
+          : getStationData({ PJID, ...params })),
       );
 
       setData(res);

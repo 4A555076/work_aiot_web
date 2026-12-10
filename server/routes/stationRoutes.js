@@ -11,6 +11,7 @@ const { fileEnsureDirectory, fileRemoveAll, fileRenamePathKeys } = require('../u
 const { geoCalculateHaversineDistance } = require('../utils/geoUtils');
 const { idGenerateDateSequence, idGenerateMonthlySequence } = require('../utils/idUtils');
 const { uploadCreateImageMiddleware, uploadRunMiddleware } = require('../utils/uploadUtils');
+const { TIMETYPE_MINUTES_MAP } = require('../constants');
 const {
   formatChemicalFormula,
   formatTruncateDecimal,
@@ -539,6 +540,310 @@ router.get('/projects/:PJID/stations/:STID/models', verifyToken, async (req, res
     return res.status(200).json({
       success: true,
       data: models,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
+
+/**
+ * @swagger
+ * /aiot/projects/{PJID}/stations/{STID}/data:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢測站監測資料
+ *     description: 查詢指定測站在起訖時間內的監測資料。AIOT 帳號的回應會移除 Count 欄位。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: PJID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 專案編號
+ *         example: "107038"
+ *       - in: path
+ *         name: STID
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 測站編號
+ *         example: "O30001"
+ *       - in: query
+ *         name: startDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢起始時間，後端以分鐘為查詢精度。
+ *         example: "2026-12-08 00:00:00"
+ *       - in: query
+ *         name: endDateTime
+ *         required: true
+ *         schema:
+ *           type: string
+ *         description: 查詢結束時間，須大於或等於起始時間。
+ *         example: "2026-12-09 09:00"
+ *       - in: query
+ *         name: type
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: [T01, T05, T60]
+ *         description: 資料時間類型，分別為 1 分鐘、5 分鐘及 60 分鐘。
+ *         example: T01
+ *       - in: query
+ *         name: top
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: 查詢模式，對應預存程序的 APP 參數。
+ *         example: TOP
+ *       - in: query
+ *         name: SELECT_COUNT
+ *         required: false
+ *         schema:
+ *           type: string
+ *           pattern: '^[0-9]+$'
+ *         description: 筆數查詢選項，使用由數字組成的非負整數字串，對應預存程序的 SELECT_COUNT 參數。
+ *         example: "10"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       Date_Time:
+ *                         type: string
+ *                       ProjID:
+ *                         type: string
+ *                       STID:
+ *                         type: string
+ *                       STName:
+ *                         type: string
+ *                       Value1:
+ *                         type: number
+ *                       Count1:
+ *                         type: number
+ *                       Status1:
+ *                         type: string
+ *                       Value2:
+ *                         type: number
+ *                       Count2:
+ *                         type: number
+ *                       Status2:
+ *                         type: string
+ *                       Value3:
+ *                         type: number
+ *                       Count3:
+ *                         type: number
+ *                       Status3:
+ *                         type: string
+ *                       Value4:
+ *                         type: number
+ *                       Count4:
+ *                         type: number
+ *                       Status4:
+ *                         type: string
+ *                       Value5:
+ *                         type: number
+ *                       Count5:
+ *                         type: number
+ *                       Status5:
+ *                         type: string
+ *                       Value6:
+ *                         type: number
+ *                       Count6:
+ *                         type: number
+ *                       Status6:
+ *                         type: string
+ *                       Value7:
+ *                         type: number
+ *                       Count7:
+ *                         type: number
+ *                       Status7:
+ *                         type: string
+ *                       Value8:
+ *                         type: number
+ *                       Count8:
+ *                         type: number
+ *                       Status8:
+ *                         type: string
+ *                       sValue:
+ *                         type: number
+ *       '400':
+ *         description: 請求參數錯誤或起始時間晚於結束時間
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '403':
+ *         description: 查無可存取的指定測站
+ *       '500':
+ *         description: 伺服器錯誤
+ */
+router.get('/projects/:PJID/stations/:STID/data', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const userRole = String(req.user?.role ?? '').trim();
+  const { PJID, STID } = req.params ?? {};
+  const { startDateTime, endDateTime, type, top, SELECT_COUNT } = req.query ?? {};
+
+  if (!userId || !userRole) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID, STID, startDateTime, endDateTime].every(
+      (value) => typeof value === 'string' && value.trim()
+    ) ||
+    (type !== undefined &&
+      (typeof type !== 'string' || !Object.hasOwn(TIMETYPE_MINUTES_MAP, type.trim()))) ||
+    (top !== undefined &&
+      (typeof top !== 'string' || !top.trim())) ||
+    (SELECT_COUNT !== undefined &&
+      (typeof SELECT_COUNT !== 'string' || !/^\d+$/.test(SELECT_COUNT.trim())))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedPjid = PJID.trim();
+  const trimmedStid = STID.trim();
+  const trimmedTimeType = type?.trim();
+  const trimmedTop = top?.trim();
+
+  const formattedStart = formatDate(startDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+  const formattedEnd = formatDate(endDateTime.trim(), 'yyyy-MM-dd HH:mm', false);
+
+  if (!formattedStart || !formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  if (formattedStart > formattedEnd) {
+    return res.status(400).json({
+      success: false,
+      message: 'Invalid date range',
+    });
+  }
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+
+    const query = `
+      SELECT
+        a.[STID]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      WHERE a.[ProjID] = @PJID
+        AND a.[STID] = @STID
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
+
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('STID', sql.VarChar, trimmedStid)
+      .query(query);
+
+    if (!result.recordset.length) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden',
+      });
+    }
+
+    let query2 = `
+      EXEC [dbo].[GetData]
+        @STID = @STID,
+        @PROJID = @PJID,
+        @FDATE = @startDateTime,
+        @TDATE = @endDateTime
+    `;
+
+    if (trimmedTimeType) query2 += ', @TYPE = @type';
+    if (trimmedTop) query2 += ', @APP = @top';
+    if (SELECT_COUNT !== undefined) query2 += ', @SELECT_COUNT = @SELECT_COUNT';
+
+    const result2 = await aiotDb
+      .request()
+      .input('STID', sql.VarChar, trimmedStid)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('startDateTime', sql.VarChar, formattedStart)
+      .input('endDateTime', sql.VarChar, formattedEnd)
+      .input('type', sql.VarChar, trimmedTimeType)
+      .input('top', sql.VarChar, trimmedTop)
+      .input('SELECT_COUNT', sql.Int, SELECT_COUNT)
+      .query(query2);
+
+    const decimalPlaces = trimmedPjid === '200209' ? 2 : 1;
+
+    const rows = result2.recordset.map((record) =>
+      Object.fromEntries(
+        Object.entries(record)
+          .filter(([key]) => !(userRole === 'AIOT' && key.startsWith('Count')))
+          .map(([key, value]) => {
+            if (
+              (key.startsWith('Value') || key.startsWith('Count')) &&
+              typeof value === 'number'
+            ) {
+              return [key, formatTruncateDecimal(value, decimalPlaces, false)];
+            }
+
+            return [key, value];
+          })
+      )
+    );
+
+    // 排除目前時間的第一筆資料
+    const now = new Date(Date.now() + 8 * 60 * 60 * 1000);
+    now.setSeconds(0, 0);
+
+    if (
+      !trimmedTop &&
+      rows.length > 0 &&
+      new Date(rows[0].Date_Time).setSeconds(0, 0) === now.getTime()
+    ) {
+      rows.shift();
+    };
+
+    return res.status(200).json({
+      success: true,
+      data: rows,
     });
   } catch (error) {
     console.error(`${req.method} ${req.originalUrl} error:`, error.message);

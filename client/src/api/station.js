@@ -7,26 +7,28 @@ export const getProjectsList = async () => {
 };
 
 export const getStationList = async ({ PJID, ...params }) => {
-  const response = await api.get(`/projects/${PJID}/stations`, { 
-    params: params
+  const response = await api.get(`/projects/${PJID}/stations`, {
+    params
   });
 
   return response.data.data;
 };
 
-export const getStationModelData = async ({ PJID, STID, ...params }) => {
-  const response = await api.get(`/projects/${params.PJID}/stations/${STID}/models`, { 
-    params: params
+export const getStationModelData = async ({ PJID, STID }) => {
+  const response = await api.get(`/projects/${PJID}/stations/${STID}/models`);
+  return response.data.data;
+};
+
+export const getStationData = async ({ PJID, STID, ...params }) => {
+  const response = await api.get(`/projects/${PJID}/stations/${STID}/data`, {
+    params
   });
 
   return response.data.data;
 };
 
-export const getStationDetailInfoData = async ({ PJID, STID, ...params}) => {
-  const response = await api.get(`/projects/${PJID}/stations/${STID}`, { 
-    params: params
-  });
-
+export const getStationDetailInfoData = async ({ PJID, STID }) => {
+  const response = await api.get(`/projects/${PJID}/stations/${STID}`);
   return response.data.data;
 };
 
@@ -111,9 +113,3 @@ export const getStationDisconnectedData = async (params) => {
   const response = await api.post(`/stations/disconnections/status`, params);
   return response.data.data;
 };
-
-export const getStationData = async (STID, params) => {
-  const response = await api.post(`/station/data/${STID}`, params);
-  return response.data.data;
-};
-

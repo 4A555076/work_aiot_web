@@ -461,7 +461,7 @@ export default function ComparePage() {
 
     selections.forEach((selection) => {
       fetchStationList({ project: selection.PJID });
-      fetchStationModelData(selection.STID, { PJID: selection.PJID });
+      fetchStationModelData(selection.STID, selection.PJID);
     });
   }, []);
 
@@ -617,7 +617,7 @@ export default function ComparePage() {
     });
     if (!STID) return;
 
-    fetchStationModelData(STID, { PJID: row.PJID });
+    fetchStationModelData(STID, row.PJID);
 
     const oldStationUsed = rows.some(
       (item) => item.rowId !== row.rowId && item.PJID === row.PJID && item.STID === row.STID,

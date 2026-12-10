@@ -204,13 +204,14 @@ export function useStationData() {
     const [error, setError] = useState(null);
 
     const fetchStationData = async (STID, params) => {
+
         setLoading(true);
         setError(null);
 
         try {
             const [stationData, modelData] = await Promise.all([
-                getStationData(STID, params),
-                getStationModelData(STID, params),
+                getStationData({ ...params, STID }),
+                getStationModelData({ PJID: params.PJID, STID }),
             ]);
 
             const result = transformStationData(stationData, modelData);
