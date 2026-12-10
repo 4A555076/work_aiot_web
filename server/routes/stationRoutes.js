@@ -6,7 +6,6 @@ const router = express.Router();
 const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
-const { dateFormatLocal, dateIsSameTime } = require('../utils/dateUtils');
 const { fileEnsureDirectory, fileRemoveAll, fileRenamePathKeys } = require('../utils/fileUtils');
 const { geoCalculateHaversineDistance } = require('../utils/geoUtils');
 const { idGenerateDateSequence, idGenerateMonthlySequence } = require('../utils/idUtils');
@@ -2538,82 +2537,6 @@ router.delete('/delete/stations/uninstalled', verifyToken, async (req, res) => {
       message: '下架測站資料刪除成功'
     });
     
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    res.status(500).json({
-      success: false,
-      message: '伺服器錯誤',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/station/data/:STID', verifyToken, async (req, res) => {
-  const { STID } = req.params;
-  const { PJID, startDateTime, endDateTime, type, top, SELECT_COUNT } = req.body;
-  const { role } = req.user;
-
-  if (!role) return res.status(401).json({ success: false, message: 'Role is missing.' });
-
-  if (!STID || !PJID || !startDateTime || !endDateTime) {
-    return res.status(400).json({
-      success: false,
-      message: 'STID、PJID、startDateTime 與 endDateTime 為必填欄位。',
-    });
-  }
-
-  try {
-    const aiotDb = await getConnection('AIOT');
-
-    let query =
-      'EXEC dbo.GetData @STID = @STID, @PROJID = @PJID, @FDATE = @startDateTime, @TDATE = @endDateTime';
-    if (type) query += ', @TYPE = @type';
-    if (top) query += ', @APP = @top';
-    if (SELECT_COUNT) query += ', @SELECT_COUNT = @SELECT_COUNT';
-
-    const result = await aiotDb
-      .request()
-      .input('STID', sql.VarChar, STID)
-      .input('PJID', sql.VarChar, PJID)
-      .input('startDateTime', sql.VarChar, startDateTime)
-      .input('endDateTime', sql.VarChar, endDateTime)
-      .input('type', sql.VarChar, type || null)
-      .input('top', sql.VarChar, top || null)
-      .input('SELECT_COUNT', sql.Int, SELECT_COUNT || null)
-      .query(query);
-
-    const roundedRecordset = result.recordset.map((record) => {
-      const roundedRecord = Object.fromEntries(
-        Object.entries(record)
-          .map(([key, value]) => {
-            if (role === 'AIOT' && key.startsWith('Count')) {
-              return null;
-            }
-
-            if ((key.startsWith('Value') || key.startsWith('Count')) && typeof value === 'number') {
-              return [key, formatTruncateDecimal(value, 1, false)];
-            }
-
-            return [key, value];
-          })
-          .filter(Boolean),
-      );
-      return roundedRecord;
-    });
-
-    // 篩掉「現在時間」第一筆資料
-    const now = new Date(Date.now() + 8 * 60 * 60 * 1000); // UTC+8
-    now.setSeconds(0);
-    now.setMilliseconds(0);
-    if (!top && roundedRecordset.length > 0 && dateIsSameTime(roundedRecordset[0].Date_Time, now)) {
-      roundedRecordset.shift();
-    }
-
-    res.status(200).json({
-      success: true,
-      data: roundedRecordset,
-    });
   } catch (error) {
     console.error(`${req.method} ${req.originalUrl} error:`, error);
 
