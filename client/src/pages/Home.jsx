@@ -79,7 +79,7 @@ export default function HomePage() {
 
   const handleSearch = () => {
     if (searchMode === "manual") {
-      fetchAuthorizedStationsData({ enabled: 1, stidOrIit: keyword });
+      fetchAuthorizedStationsData({ enabled: 1, keyword: keyword });
       return;
     }
     runSearch();

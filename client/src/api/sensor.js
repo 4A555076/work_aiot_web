@@ -55,7 +55,7 @@ export const deleteQaqcData = async ({ SN }) => {
   return response.data;
 };
 
-export const updateQaqcData = async ( {SN, ...params }) => {
+export const updateQaqcData = async ({SN, ...params }) => {
   const response = await api.put(`/sensors/qaqc/test/${SN}`, 
     params
   );

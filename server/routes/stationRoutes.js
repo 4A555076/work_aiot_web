@@ -124,6 +124,184 @@ router.get('/projects', verifyToken, async (req, res) => {
 
 /**
  * @swagger
+ * /aiot/user/stations:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢使用者可存取的測站
+ *     description: 回傳登入使用者有權限查詢的測站。所有查詢條件皆為選填，提供多個條件時會同時套用。查無符合條件的測站時回傳空陣列。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: PJID
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: 專案編號，完全比對。
+ *         example: "107038"
+ *       - in: query
+ *         name: STID
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: 測站編號，完全比對。
+ *         example: "O30218"
+ *       - in: query
+ *         name: keyword
+ *         required: false
+ *         schema:
+ *           type: string
+ *         description: 測站編號或測站名稱的關鍵字。
+ *         example: "O30218"
+ *       - in: query
+ *         name: enabled
+ *         required: false
+ *         schema:
+ *           type: string
+ *           enum: ["0", "1"]
+ *         description: 測站啟用狀態，0 為停用，1 為啟用，省略時查詢所有狀態。
+ *         example: "1"
+ *     responses:
+ *       '200':
+ *         description: 查詢成功
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       ProjID:
+ *                         type: string
+ *                         example: "107038"
+ *                         description: 專案編號
+ *                       PJName_TW:
+ *                         type: string
+ *                         description: 專案中文名稱
+ *                       STID:
+ *                         type: string
+ *                         example: "O30218"
+ *                         description: 測站編號
+ *                       IIT:
+ *                         type: string
+ *                         description: 測站名稱
+ *                       Desc:
+ *                         type: string
+ *                         description: 測站描述
+ *                       geoLat:
+ *                         type: number
+ *                         description: 緯度
+ *                       geoLng:
+ *                         type: number
+ *                         description: 經度
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '500':
+ *         description: 伺服器錯誤
+ */
+router.get('/user/stations', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { PJID, STID, keyword, enabled } = req.query ?? {};
+
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  };
+
+  if (
+    ![PJID, STID].every(
+      (value) => value === undefined ||
+        (typeof value === 'string' && value.trim())
+    ) ||
+    (keyword !== undefined && typeof keyword !== 'string') ||
+    (enabled !== undefined &&
+      (typeof enabled !== 'string' || !['0', '1'].includes(enabled.trim())))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  };
+
+  const trimmedPjid = PJID?.trim();
+  const trimmedStid = STID?.trim();
+  const trimmedKeyword = keyword?.trim() || null;
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+
+    const query = `
+      SELECT
+        a.[ProjID],
+        b.[PJName_TW],
+        a.[STID],
+        a.[IIT],
+        a.[Desc],
+        a.[geoLat],
+        a.[geoLng]
+      FROM [AIOT].[dbo].[ctrlStation] a
+      INNER JOIN [AIOT].[dbo].[ctrlProject] b
+        ON a.[ProjID] = b.[PJID]
+      WHERE (@PJID IS NULL OR a.[ProjID] = @PJID)
+        AND (@STID IS NULL OR a.[STID] = @STID)
+        AND (@enabled IS NULL OR a.[Enabled] = @enabled)
+        AND (
+          @keyword IS NULL
+          OR a.[STID] LIKE '%' + @keyword + '%'
+          OR a.[IIT] LIKE '%' + @keyword + '%'
+        )
+        AND EXISTS (
+          SELECT 1
+          FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+          WHERE u.[ID] = @ID
+            AND u.[ENABLE] = 1
+            AND u.[PROJID] = a.[ProjID]
+            AND (
+              u.[ALL] = '1'
+              OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+              OR a.[STID] IN (
+                SELECT [value]
+                FROM STRING_SPLIT(u.[IN_STID], ',')
+              )
+            )
+        );
+    `;
+
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('PJID', sql.VarChar, trimmedPjid)
+      .input('STID', sql.VarChar, trimmedStid)
+      .input('keyword', sql.VarChar, trimmedKeyword)
+      .input('enabled', sql.Int, enabled)
+      .query(query);
+
+    return res.status(200).json({
+      success: true,
+      data: result.recordset,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
+
+/**
+ * @swagger
  * /aiot/projects/{PJID}/stations:
  *   get:
  *     tags: [station]
@@ -2125,52 +2303,6 @@ router.post('/stations/nearby', verifyToken, async (req, res) => {
       data: nearbyStations
     });
 
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    res.status(500).json({
-      success: false,
-      message: '伺服器錯誤',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/user/stations', verifyToken, async (req, res) => {
-  const { ID } = req.user;
-  const { pjid, stid, stidOrIit, enabled } = req.body;
-
-  if (!ID) {
-    return res.status(401).json({
-      success: false,
-      message: 'ID is missing.',
-    });
-  }
-
-  try {
-    const aiotDb = await getConnection('AIOT');
-
-    const query = `
-        EXEC [dbo].[GetUserStations] 
-        @ID = @ID, 
-        @InputPJID = @InputPJID, 
-        @StidFilter = @StidFilter, 
-        @InputSTID = @InputSTID, 
-        @Enabled = @Enabled
-      `;
-    const result = await aiotDb
-      .request()
-      .input('ID', sql.VarChar, ID)
-      .input('InputPJID', sql.VarChar, pjid || null)
-      .input('StidFilter', sql.VarChar, stid || null)
-      .input('InputSTID', sql.VarChar, stidOrIit || null)
-      .input('Enabled', sql.Int, enabled || null)
-      .query(query);
-
-    res.status(200).json({
-      success: true,
-      data: result.recordset,
-    });
   } catch (error) {
     console.error(`${req.method} ${req.originalUrl} error:`, error);
 

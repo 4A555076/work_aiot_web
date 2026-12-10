@@ -8,9 +8,17 @@ export const getProjectsList = async () => {
 
 export const getStationList = async ({ PJID, ...params }) => {
   const response = await api.get(`/projects/${PJID}/stations`, {
-    params
+    params: params, 
   });
 
+  return response.data.data;
+};
+
+export const getAuthorizedStationsData = async (params) => {
+  const response = await api.get(`/user/stations`, {
+    params: params, 
+  });
+  
   return response.data.data;
 };
 
@@ -21,7 +29,7 @@ export const getStationModelData = async ({ PJID, STID }) => {
 
 export const getStationData = async ({ PJID, STID, ...params }) => {
   const response = await api.get(`/projects/${PJID}/stations/${STID}/data`, {
-    params
+    params: params
   });
 
   return response.data.data;
@@ -96,11 +104,6 @@ export const getDisconnectionDetailsData = async (params) => {
 
 export const getNearbyStationsData = async (params) => {
   const response = await api.post(`/stations/nearby`, params);
-  return response.data.data;
-};
-
-export const getAuthorizedStationsData = async (params) => {
-  const response = await api.post(`/user/stations`, params);
   return response.data.data;
 };
 
