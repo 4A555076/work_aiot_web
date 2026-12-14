@@ -14,6 +14,15 @@ export const getStationList = async ({ PJID, ...params }) => {
   return response.data.data;
 };
 
+export const getNearbyStationsData = async (params) => {
+  const response = await api.get(`/stations/nearby`, {
+    params: params, 
+  });
+
+  return response.data.data;
+};
+
+
 export const getAuthorizedStationsData = async (params) => {
   const response = await api.get(`/user/stations`, {
     params: params, 
@@ -101,12 +110,6 @@ export const getDisconnectionDetailsData = async (params) => {
   const response = await api.post(`/stations/disconnections/detail`, params);
   return response.data.data;
 };
-
-export const getNearbyStationsData = async (params) => {
-  const response = await api.post(`/stations/nearby`, params);
-  return response.data.data;
-};
-
 export const getProjectHealthData = async (params) => {
   const response = await api.post(`/stations/health-reports/detail`, params);
   return response.data.data;

@@ -7,7 +7,6 @@ const sql = require('mssql');
 const { getConnection } = require('../db/pool');
 const { verifyToken } = require('../middleware/authMiddleware');
 const { fileEnsureDirectory, fileRemoveAll, fileRenamePathKeys } = require('../utils/fileUtils');
-const { geoCalculateHaversineDistance } = require('../utils/geoUtils');
 const { idGenerateDateSequence, idGenerateMonthlySequence } = require('../utils/idUtils');
 const { uploadCreateImageMiddleware, uploadRunMiddleware } = require('../utils/uploadUtils');
 const { TIMETYPE_MINUTES_MAP } = require('../constants');
@@ -1737,7 +1736,196 @@ router.get('/projects/:PJID/alarms', verifyToken, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /aiot/stations/nearby:
+ *   get:
+ *     tags: [station]
+ *     summary: 查詢附近測站
+ *     description: 查詢登入者有權限且已啟用的測站，依距離由近到遠排序。
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: lat
+ *         required: true
+ *         description: 緯度
+ *         schema: { type: number, minimum: -90, maximum: 90, example: 23.71 }
+ *       - in: query
+ *         name: lng
+ *         required: true
+ *         description: 經度
+ *         schema: { type: number, minimum: -180, maximum: 180, example: 120.43 }
+ *       - in: query
+ *         name: radius
+ *         description: 查詢半徑（公尺），與 nearest 至少提供一項
+ *         schema: { type: number, minimum: 0, exclusiveMinimum: true, example: 500 }
+ *       - in: query
+ *         name: nearest
+ *         description: 最近測站筆數，與 radius 至少提供一項
+ *         schema: { type: integer, minimum: 1, maximum: 2147483647, example: 5 }
+ *     responses:
+ *       '200':
+ *         description: 查詢成功，無符合條件的測站時回傳空陣列
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               required: [success, data]
+ *               properties:
+ *                 success:
+ *                   type: boolean
+ *                   example: true
+ *                 data:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       ProjID:
+ *                         type: string
+ *                       PJName_TW:
+ *                         type: string
+ *                       STID:
+ *                         type: string
+ *                       IIT:
+ *                         type: string
+ *                       Desc:
+ *                         type: string
+ *                       geoLat:
+ *                         type: number
+ *                       geoLng:
+ *                         type: number
+ *                       distance:
+ *                         type: number
+ *       '400':
+ *         description: 請求參數錯誤
+ *       '401':
+ *         description: 身份驗證錯誤
+ *       '500':
+ *         description: 伺服器錯誤
+ */
+router.get('/stations/nearby', verifyToken, async (req, res) => {
+  const userId = String(req.user?.ID ?? '').trim();
+  const { lat, lng, radius, nearest } = req.query ?? {};
 
+  if (!userId) {
+    return res.status(401).json({
+      success: false,
+      message: 'Unauthorized',
+    });
+  }
+
+  if (
+    ![lat, lng].every(
+      (value) => typeof value === 'string' && value.trim()
+    ) ||
+    !Number.isFinite(Number(lat)) ||
+    !Number.isFinite(Number(lng)) ||
+    Number(lat) < -90 ||
+    Number(lat) > 90 ||
+    Number(lng) < -180 ||
+    Number(lng) > 180 ||
+    (radius !== undefined &&
+      (typeof radius !== 'string' || !radius.trim() ||
+        !Number.isFinite(Number(radius)) || Number(radius) <= 0)) ||
+    (nearest !== undefined &&
+      (typeof nearest !== 'string' || !nearest.trim() ||
+        !Number.isInteger(Number(nearest)) ||
+        Number(nearest) <= 0 || Number(nearest) > 2147483647)) ||
+    (radius === undefined && nearest === undefined)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: 'Bad request',
+    });
+  }
+
+  try {
+    const aiotDb = await getConnection('AIOT');
+
+    const query = `
+      WITH Stations AS (
+        SELECT
+          a.[ProjID],
+          b.[PJName_TW],
+          a.[STID],
+          a.[IIT],
+          a.[Desc],
+          a.[geoLat],
+          a.[geoLng],
+          TRY_CONVERT(float, NULLIF(LTRIM(RTRIM(CONVERT(varchar(100), a.[geoLat], 3))), '')) AS [latitude],
+          TRY_CONVERT(float, NULLIF(LTRIM(RTRIM(CONVERT(varchar(100), a.[geoLng], 3))), '')) AS [longitude]
+        FROM [AIOT].[dbo].[ctrlStation] a
+        INNER JOIN [AIOT].[dbo].[ctrlProject] b
+          ON a.[ProjID] = b.[PJID]
+        WHERE a.[Enabled] = 1
+          AND EXISTS (
+            SELECT 1
+            FROM [192.168.3.202].[WebAIOT].[dbo].[cfg_CtrlUserPJID] u
+            WHERE u.[ID] = @ID
+              AND u.[ENABLE] = 1
+              AND u.[PROJID] = a.[ProjID]
+              AND (
+                u.[ALL] = '1'
+                OR a.[STID] BETWEEN u.[ST_STID] AND u.[ED_STID]
+                OR a.[STID] IN (
+                  SELECT [value]
+                  FROM STRING_SPLIT(u.[IN_STID], ',')
+                )
+              )
+          )
+      ),
+      Haversine AS (
+        SELECT
+          *,
+          POWER(SIN(RADIANS([latitude] - @lat) / 2), 2)
+          + COS(RADIANS(@lat)) * COS(RADIANS([latitude]))
+          * POWER(SIN(RADIANS([longitude] - @lng) / 2), 2) AS [h]
+        FROM Stations
+        WHERE [latitude] BETWEEN -90 AND 90
+          AND [longitude] BETWEEN -180 AND 180
+      ),
+      StationsWithDistance AS (
+        SELECT
+          *,
+          CAST(ROUND(6371000.0 * 2 * ASIN(SQRT(
+            CASE
+              WHEN [h] > 1 THEN 1.0
+              WHEN [h] < 0 THEN 0.0
+              ELSE [h]
+            END
+          )), 0) AS int) AS [distance]
+        FROM Haversine
+      )
+      SELECT TOP (ISNULL(@nearest, 2147483647))
+        [ProjID], [PJName_TW], [STID], [IIT], [Desc], [geoLat], [geoLng], [distance]
+      FROM StationsWithDistance
+      WHERE @nearest IS NOT NULL OR [distance] <= @radius
+      ORDER BY [distance] ASC, [ProjID] ASC, [STID] ASC;
+    `;
+
+    const result = await aiotDb
+      .request()
+      .input('ID', sql.VarChar, userId)
+      .input('lat', sql.Float, Number(lat))
+      .input('lng', sql.Float, Number(lng))
+      .input('radius', sql.Float, radius === undefined ? null : Number(radius))
+      .input('nearest', sql.Int, nearest === undefined ? null : Number(nearest))
+      .query(query);
+
+    return res.status(200).json({
+      success: true,
+      data: result.recordset,
+    });
+  } catch (error) {
+    console.error(`${req.method} ${req.originalUrl} error:`, error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+    });
+  }
+});
 
 
 
@@ -2220,87 +2408,6 @@ router.post('/stations/disconnections/detail', verifyToken, async (req, res) => 
     res.status(200).json({
       success: true,
       data: result.recordset
-    });
-
-  } catch (error) {
-    console.error(`${req.method} ${req.originalUrl} error:`, error);
-
-    res.status(500).json({
-      success: false,
-      message: '伺服器錯誤',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/stations/nearby', verifyToken, async (req, res) => {
-  const { ID } = req.user;
-  const { lat, lng, radius, nearest } = req.body;
-
-  if (!ID) {
-    return res.status(401).json({
-      success: false,
-      message: 'ID is missing.',
-    });
-  }
-
-  const latitude = Number(lat);
-  const longitude = Number(lng);
-  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    return res.status(400).json({ success: false, message: '有效的 lat 與 lng 為必填欄位。' });
-  }
-
-  if (radius !== undefined && (!Number.isFinite(Number(radius)) || Number(radius) <= 0)) {
-    return res.status(400).json({ success: false, message: 'radius 必須為正數。' });
-  }
-
-  if (nearest !== undefined && (!Number.isInteger(Number(nearest)) || Number(nearest) <= 0)) {
-    return res.status(400).json({ success: false, message: 'nearest 必須為正整數。' });
-  }
-
-  try {
-    const aiotDb = await getConnection('AIOT');
-
-    const query = `EXEC [dbo].[GetUserStations] @ID = @ID, @Enabled = 1`;
-    const result = await aiotDb.request().input('ID', sql.VarChar, ID).query(query);
-
-    // 計算距離並保留距離欄位
-    const stationsWithDistance = result.recordset
-      .map((station) => {
-        if (!station.geoLat || !station.geoLng) return null;
-
-        const distance = geoCalculateHaversineDistance(
-          latitude,
-          longitude,
-          parseFloat(station.geoLat),
-          parseFloat(station.geoLng),
-        );
-
-        return {
-          ...station,
-          distance: Math.round(distance),
-        };
-      })
-      .filter((s) => s); // 排除 null
-
-    let nearbyStations;
-
-    if (nearest) {
-      nearbyStations = stationsWithDistance
-        .sort((a, b) => a.distance - b.distance)
-        .slice(0, parseInt(nearest));
-    } else if (radius) {
-      nearbyStations = stationsWithDistance.filter(
-        (station) => station.distance <= parseFloat(radius),
-      );
-      nearbyStations.sort((a, b) => a.distance - b.distance);
-    } else {
-      return res.status(400).json({ success: false, message: 'Missing radius or nearest.' });
-    }
-
-    res.status(200).json({
-      success: true,
-      data: nearbyStations
     });
 
   } catch (error) {
